@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 from evaluation.models import JSONValue
 from execution.models import ExecutionResult
+from runtimes.base import GenerationResult
 
 
 @dataclass
@@ -25,13 +26,14 @@ class TaskEvaluationResult:
     generated_code: str
     execution_result: ExecutionResult | None
     test_case_results: list[TestCaseResult]
+    generation_result: GenerationResult | None = None
+    generation_error: str | None = None
+    execution_error: str | None = None
 
     @property
     def passed_test_cases(self) -> int:
         """Return the number of passing test cases."""
-        return sum(
-            result.passed for result in self.test_case_results
-        )
+        return sum(result.passed for result in self.test_case_results)
 
     @property
     def total_test_cases(self) -> int:
@@ -45,6 +47,8 @@ class TaskEvaluationResult:
             self.execution_result is not None
             and self.execution_result.exit_code == 0
             and not self.execution_result.timed_out
+            and self.generation_error is None
+            and self.execution_error is None
             and self.total_test_cases > 0
             and self.passed_test_cases == self.total_test_cases
         )
@@ -67,23 +71,17 @@ class EvaluationResult:
     @property
     def passed_tasks(self) -> int:
         """Return the number of tasks that passed all test cases."""
-        return sum(
-            result.success for result in self.task_results
-        )
+        return sum(result.success for result in self.task_results)
 
     @property
     def total_test_cases(self) -> int:
         """Return the total number of evaluated test cases."""
-        return sum(
-            result.total_test_cases for result in self.task_results
-        )
+        return sum(result.total_test_cases for result in self.task_results)
 
     @property
     def passed_test_cases(self) -> int:
         """Return the total number of passing test cases."""
-        return sum(
-            result.passed_test_cases for result in self.task_results
-        )
+        return sum(result.passed_test_cases for result in self.task_results)
 
     @property
     def task_accuracy(self) -> float:
