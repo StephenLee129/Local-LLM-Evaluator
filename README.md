@@ -31,7 +31,7 @@ This separation makes it possible to compare models across runtimes without unne
 
 ### Experiment Framework
 
-A YAML-driven experiment framework provides a reusable way to define and execute experiments.
+A YAML-driven experiment framework provides a reusable way to define and execute benchmark experiments.
 
 The configuration defines:
 
@@ -43,7 +43,7 @@ The Python implementation determines how each experiment runs, while the orchest
 
 Experiments currently execute sequentially. This avoids concurrent workloads contaminating hardware measurements, particularly when evaluating models on resource-constrained GPUs.
 
-Example experiment suite:
+Example benchmark experiment suite:
 
 ```yaml
 name: benchmark-stress-test
@@ -70,7 +70,7 @@ experiments:
 
 The framework is designed to support multiple experiment types while keeping their result schemas and evaluation logic independent.
 
-### Current Benchmark Pipeline
+### Benchmark Pipeline
 
 1. **Request Configuration:** Define the model, runtime, prompt, and inference parameters.
 2. **Inference:** Execute warmup and measured inference requests through a common runtime interface.
@@ -80,6 +80,24 @@ The framework is designed to support multiple experiment types while keeping the
 6. **Analysis:** Calculate statistical summaries and reliability metrics.
 7. **Environment Collection:** Capture hardware and software environment metadata.
 8. **Persistence:** Serialize the complete experiment execution into a structured JSON result.
+
+### Model Quality Evaluation Pipeline
+
+Model quality evaluation uses a separate workflow from performance benchmarking.
+
+The current implementation evaluates generated Python code against deterministic test cases:
+
+1. **Dataset Loading:** Load dataset metadata from YAML and individual tasks from JSONL.
+2. **Prompt Construction:** Build generation prompts from task descriptions and instructions without exposing expected outputs or test cases.
+3. **Code Generation:** Generate code through the configured inference runtime.
+4. **Code Execution:** Construct a test harness and submit it to an execution backend.
+5. **Test Evaluation:** Execute each test case and compare actual outputs with expected outputs.
+6. **Result Collection:** Preserve generated code, execution information, and individual test-case outcomes.
+7. **Reporting:** Calculate task-level and dataset-level accuracy, along with generation and execution durations.
+
+Generated code is executed through an execution backend rather than directly in the evaluator process. The current development workflow uses a remote Docker worker, allowing inference and evaluation orchestration to run on the desktop while code execution takes place on another machine.
+
+The evaluation workflow currently has its own entry point rather than being registered as an experiment type in the YAML benchmark orchestrator.
 
 ## Implemented Features
 
@@ -142,9 +160,39 @@ Hardware monitoring is best-effort: unavailable hardware information generates w
 - Sequential orchestration with per-experiment failure isolation.
 - Shared experiment result metadata with experiment-specific result payloads.
 
+### Model Quality Evaluation
+
+- Dataset metadata and task loading from YAML and JSONL files.
+- Dataset and task validation.
+- Structured Python code-generation evaluation tasks.
+- Prompt construction that excludes test cases and expected outputs.
+- Ollama-based code generation through the runtime abstraction.
+- Generated-code cleanup before execution.
+- Test harness generation and individual test-case evaluation.
+- Execution through local Docker or remote execution backends.
+- Handling of generation failures, execution errors, timeouts, and malformed results.
+- Preservation of generated code and execution details in task results.
+- Task-level and dataset-level accuracy metrics.
+- Generation, execution, and total evaluation duration reporting.
+- Per-task results and detailed failure reporting.
+
+The initial evaluation dataset contains ten Python function-generation tasks with sixty deterministic test cases.
+
+### Code Execution Infrastructure
+
+- Common execution backend interface.
+- Local Docker execution backend.
+- Remote execution backend using an HTTP worker service.
+- Docker-based execution on the remote worker.
+- Configurable worker URL and authentication token.
+- Execution timeouts and structured execution results.
+- Bounded execution output capture.
+
+The execution infrastructure separates model inference from generated-code execution. This allows the evaluator to use a machine with an available inference runtime while delegating code execution to a separate machine with Docker.
+
 ### JSON Persistence
 
-Every experiment execution is saved as a structured JSON document containing:
+Benchmark experiment executions are saved as structured JSON documents containing:
 
 - Execution metadata and configuration.
 - Environment information.
@@ -262,6 +310,44 @@ The experiment also does not test concurrent inference, multiple models, or actu
 
 The YAML configuration is retained as a reusable stress-test and regression-testing example for future changes to the benchmark runner, monitoring, runtime integrations, and experiment orchestration.
 
+## Model Evaluation Results
+
+### Python Basics — Initial Evaluation
+
+The first end-to-end code-generation evaluation uses the `python-basics` dataset and Qwen2.5-Coder 7B through Ollama.
+
+| Configuration | Value |
+|---|---|
+| Dataset | python-basics |
+| Dataset version | 1.0.0 |
+| Model | Qwen2.5-Coder 7B |
+| Runtime | Ollama |
+| Language | Python |
+| Tasks | 10 |
+| Test cases | 60 |
+
+#### Results
+
+| Metric | Result |
+|---|---:|
+| Tasks passed | 10/10 |
+| Test cases passed | 60/60 |
+| Task accuracy | 100% |
+| Test-case accuracy | 100% |
+| Generation duration | 4.87 sec |
+| Remote execution duration | 13.61 sec |
+| Total evaluation duration | 20.62 sec |
+
+All ten tasks passed every test case in this evaluation run.
+
+The dataset includes tasks covering string manipulation, collections, searching, recursion, nested lists, and basic mathematical logic.
+
+#### Evaluation Scope
+
+This result demonstrates that the dataset-loading, generation, execution, and scoring workflow operates end to end.
+
+It is an initial result on a relatively small deterministic dataset, not a general measure of coding ability. Additional datasets, more difficult tasks, broader edge cases, and comparisons across models are needed before drawing meaningful conclusions about relative model quality.
+
 ## Project Structure
 
 ```text
@@ -275,6 +361,20 @@ local-llm-evaluator/
 │   ├── run.py
 │   └── runner.py
 ├── evaluation/
+│   ├── datasets/
+│   │   └── python-basics/
+│   │       ├── metadata.yaml
+│   │       └── tasks.jsonl
+│   ├── dataset_loader.py
+│   ├── harness.py
+│   ├── models.py
+│   ├── results.py
+│   └── runner.py
+├── execution/
+│   ├── base.py
+│   ├── docker_runner.py
+│   ├── models.py
+│   └── remote_runner.py
 ├── experiments/
 │   ├── base.py
 │   ├── benchmark.py
@@ -285,16 +385,27 @@ local-llm-evaluator/
 │   ├── orchestrator.py
 │   ├── persistence.py
 │   ├── registry.py
-│   └── run.py
+│   ├── run.py
+│   └── run_evaluation.py
 ├── monitoring/
 ├── runtimes/
 │   ├── base.py
 │   └── ollama.py
+├── worker/
+│   ├── app.py
+│   ├── middleware.py
+│   └── models.py
 ├── examples/
 │   └── benchmark/
 │       ├── basic-code-generation.yaml
 │       └── stress-test.yaml
 ├── tests/
+│   ├── benchmark/
+│   ├── evaluation/
+│   ├── execution/
+│   ├── experiments/
+│   ├── monitoring/
+│   └── runtimes/
 ├── results/
 │   ├── local/
 │   └── published/
@@ -310,6 +421,7 @@ local-llm-evaluator/
 - Ollama
 - A locally available Ollama model
 - NVIDIA GPU recommended for GPU resource monitoring
+- Docker on the machine running the code execution worker when using remote execution
 
 ### Installation
 
@@ -333,13 +445,13 @@ Install dependencies:
 pip install -r requirements.txt
 ```
 
-Pull the initial benchmark model:
+Pull the initial benchmark and evaluation model:
 
 ```bash
 ollama pull qwen2.5-coder:7b
 ```
 
-### Run an Experiment Suite
+### Run a Benchmark Experiment
 
 Ensure Ollama is running, then execute an example YAML experiment suite:
 
@@ -353,9 +465,67 @@ To run the sustained inference stress test:
 python -m experiments.run examples/benchmark/stress-test.yaml
 ```
 
-Experiment results are saved under `results/local/`.
+Benchmark experiment results are saved under `results/local/`.
+
+### Run a Model Evaluation
+
+The initial evaluation runs the complete `python-basics` dataset:
+
+```bash
+python -m experiments.run_evaluation
+```
+
+The evaluation runner uses Ollama to generate code and an execution backend to run the test harness.
+
+#### Configure the Remote Execution Worker
+
+The current development setup runs inference and evaluation orchestration on the desktop while delegating generated-code execution to a separate machine running Docker.
+
+On the worker machine:
+
+1. Install Docker Desktop and ensure its Docker engine is running.
+2. Clone the repository and install the Python dependencies.
+3. Create and activate a virtual environment.
+4. Configure the shared authentication token.
+5. Start the worker.
+
+For example, in PowerShell:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+$env:LLM_EVAL_WORKER_TOKEN = "<shared-secret>"
+
+python -m uvicorn worker.app:app --host 0.0.0.0 --port 8765
+```
+
+On the desktop evaluator machine, configure the same authentication token and the worker's reachable network address:
+
+```powershell
+$env:LLM_EVAL_WORKER_URL = "http://<worker-address>:8765"
+$env:LLM_EVAL_WORKER_TOKEN = "<shared-secret>"
+```
+
+The worker exposes the following endpoints:
+
+- `GET /api/v1/health` — reports worker availability and execution backend.
+- `POST /api/v1/execute` — accepts code execution requests and requires the `X-Worker-Token` authentication header.
+
+The worker uses Docker to isolate generated-code execution. It currently permits up to two concurrent executions and enforces request and input-size limits.
+
+The worker URL defaults to `http://127.0.0.1:8765` when `LLM_EVAL_WORKER_URL` is not set. The authentication token must be configured on both machines and must match.
+
+Once the worker is running and reachable, execute the evaluation from the desktop:
+
+```bash
+python -m experiments.run_evaluation
+```
 
 ### Run Tests
+
+Run the complete test suite:
 
 ```bash
 python -m pytest -v
@@ -388,15 +558,21 @@ Hardware monitoring and profiling are considered complete for the current featur
 
 ### Phase 3 — Model Quality Evaluation
 
-- [ ] Dataset-driven task evaluation.
-- [ ] Code generation evaluation.
+- [x] Dataset-driven task evaluation.
+- [x] Initial Python code-generation evaluation.
+- [x] Dataset loading and validation.
+- [x] Isolated execution and testing of generated code.
+- [x] Local and remote execution backend interfaces.
+- [x] Task-level and dataset-level correctness metrics.
+- [x] Evaluation result reporting.
+- [ ] Broader code-generation datasets and difficulty levels.
 - [ ] Code understanding evaluation.
 - [ ] Structured extraction evaluation.
-- [ ] Task-specific correctness and quality metrics.
-- [ ] Isolated execution and testing of generated code.
+- [ ] Additional task-specific quality metrics.
 - [ ] Model comparisons across evaluation workloads.
+- [ ] LLM-as-judge evaluation for tasks without deterministic expected outputs.
 
-Quality evaluation will use its own experiment implementations and result schemas rather than being folded into performance benchmarking.
+Quality evaluation uses its own runner and result schemas rather than being folded into performance benchmarking.
 
 ### Future Phases
 
@@ -404,15 +580,20 @@ Quality evaluation will use its own experiment implementations and result schema
   - [ ] llama.cpp
   - [ ] LM Studio
   - [ ] Hugging Face Transformers
+  - [ ] Additional local inference engines
 - [ ] Standardized evaluation framework integrations.
   - [ ] LM Evaluation Harness
 - [ ] Application-level evaluation integrations.
   - [ ] LangChain
   - [ ] LangGraph
-- [ ] Broader model and runtime support.
+  - [ ] Additional application and agent frameworks
+- [ ] Retrieval-augmented generation (RAG) evaluation.
+- [ ] Agent workflow evaluation.
+- [ ] Safety and robustness evaluation.
+- [ ] Fine-tuning and model optimization experiments.
 - [ ] Hardware capacity profiling.
 - [ ] Application-driven model recommendations.
-- [ ] Read-only benchmark comparison dashboard.
+- [ ] Read-only benchmark and evaluation comparison dashboard.
 
 ## Future Direction
 
@@ -420,4 +601,6 @@ The long-term goal is to evolve this project from a local benchmarking tool into
 
 Given a particular workload, hardware environment, and operational constraints, the evaluator should help identify suitable models and configurations while making the underlying performance, quality, resource consumption, and reliability tradeoffs transparent.
 
-Rather than optimizing for a single benchmark score, the project aims to help answer a more practical question: **Which model is the best fit for this application, and what tradeoffs come with that choice?**
+Rather than optimizing for a single benchmark score, the project aims to help answer a more practical question:
+
+**Which model is the best fit for this application, and what tradeoffs come with that choice?**
