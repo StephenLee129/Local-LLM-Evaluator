@@ -1,39 +1,41 @@
 # Local LLM Evaluator
 
-An application-driven benchmarking and evaluation platform for evaluating open-source large language models across different inference runtimes, configurations, and hardware environments.
+A local-first benchmarking and evaluation platform for comparing open-source large language models across inference runtimes, configurations, workloads, and hardware environments.
 
 The goal is to help answer:
 
 > Given the hardware, requirements, and constraints of a particular application, which open-source model should I use, and why?
 
-Rather than producing a generic model leaderboard, this project aims to evaluate the tradeoffs between model quality, inference performance, resource consumption, and reliability across different workloads.
+Rather than producing a generic model leaderboard, this project evaluates the tradeoffs between model quality, inference performance, resource consumption, and reliability across different workloads.
+
+The project uses local inference through Ollama and open-source models. It is designed to avoid dependence on paid model APIs.
 
 ## Project Goals
 
-The evaluator is designed around four primary evaluation dimensions:
+The evaluator focuses on four primary dimensions:
 
 - **Quality:** Task-specific correctness and output quality.
 - **Performance:** Time to first token (TTFT), total latency, and generation throughput.
-- **Resource Usage:** VRAM, RAM, and GPU utilization.
+- **Resource Usage:** GPU memory, system RAM, and GPU utilization.
 - **Reliability:** Success rates, errors, timeouts, and consistency across repeated executions.
 
-These dimensions will be evaluated independently rather than blindly combined into a single score. The eventual goal is to provide application-specific recommendations that explain the tradeoffs behind each model selection.
+These dimensions are evaluated independently rather than blindly combined into a single score. The goal is to provide application-specific recommendations that explain the tradeoffs behind model selection.
 
 ## Architecture
 
 The project separates three important dimensions:
 
-- **Models:** Qwen, Llama, Gemma, Mistral, and other open-source models.
-- **Inference Runtimes:** Ollama, llama.cpp, LM Studio, and potentially other inference engines.
-- **Configurations:** Quantization, temperature, context length, GPU offloading, and other inference settings.
+- **Models:** Qwen, DeepSeek, Gemma, StarCoder, and other open-source models.
+- **Inference Runtimes:** Ollama initially, with an architecture designed to support additional inference engines.
+- **Configurations:** Temperature, maximum tokens, quantization, context length, GPU offloading, and other inference settings.
 
-This separation makes it possible to compare models across runtimes without unnecessarily coupling the evaluation logic to a particular inference engine.
+This separation makes it possible to compare models across runtimes without coupling evaluation logic to a particular inference engine.
 
 ### Experiment Framework
 
 A YAML-driven experiment framework provides a reusable way to define and execute benchmark experiments.
 
-The configuration defines:
+Configurations define:
 
 - Which models to evaluate.
 - Which experiment types to execute.
@@ -43,69 +45,55 @@ The Python implementation determines how each experiment runs, while the orchest
 
 Experiments currently execute sequentially. This avoids concurrent workloads contaminating hardware measurements, particularly when evaluating models on resource-constrained GPUs.
 
-Example benchmark experiment suite:
-
-```yaml
-name: benchmark-stress-test
-
-models:
-  - qwen2.5-coder:7b
-
-experiments:
-  - type: benchmark
-    config:
-      task_id: code-generation-stress-test
-      prompt: |
-        Write a Python function called `is_palindrome`
-        that accepts a string and returns True if the
-        string is a palindrome, ignoring capitalization
-        and spaces.
-
-        Include a short explanation of your implementation.
-      warmup_runs: 2
-      iterations: 100
-      temperature: 0.0
-      max_tokens: 300
-```
-
-The framework is designed to support multiple experiment types while keeping their result schemas and evaluation logic independent.
-
 ### Benchmark Pipeline
 
 1. **Request Configuration:** Define the model, runtime, prompt, and inference parameters.
-2. **Inference:** Execute warmup and measured inference requests through a common runtime interface.
+2. **Inference:** Execute warmup and measured requests through a common runtime interface.
 3. **Measurement:** Capture client-observed latency and runtime-provided inference metrics.
 4. **Resource Monitoring:** Capture GPU and system memory measurements during execution.
-5. **Failure Handling:** Record failed requests without terminating the entire benchmark.
+5. **Failure Handling:** Record unsuccessful requests without terminating the entire benchmark.
 6. **Analysis:** Calculate statistical summaries and reliability metrics.
 7. **Environment Collection:** Capture hardware and software environment metadata.
-8. **Persistence:** Serialize the complete experiment execution into a structured JSON result.
+8. **Persistence:** Serialize experiment executions into structured JSON results.
 
 ### Model Quality Evaluation Pipeline
 
-Model quality evaluation uses a separate workflow from performance benchmarking.
+Quality evaluation uses a separate workflow from performance benchmarking.
 
-The current implementation evaluates generated Python code against deterministic test cases:
+The evaluator currently supports three evaluation strategies:
+
+| Strategy | Purpose |
+|---|---|
+| Deterministic | Compare generated outputs against predefined expected results. |
+| LLM-as-a-judge | Evaluate responses against weighted qualitative rubrics. |
+| Hybrid | Combine deterministic execution results with rubric-based evaluation. |
+
+The evaluation workflow:
 
 1. **Dataset Loading:** Load dataset metadata from YAML and individual tasks from JSONL.
-2. **Prompt Construction:** Build generation prompts from task descriptions and instructions without exposing expected outputs or test cases.
-3. **Code Generation:** Generate code through the configured inference runtime.
-4. **Code Execution:** Construct a test harness and submit it to an execution backend.
-5. **Test Evaluation:** Execute each test case and compare actual outputs with expected outputs.
-6. **Result Collection:** Preserve generated code, execution information, and individual test-case outcomes.
-7. **Reporting:** Calculate task-level and dataset-level accuracy, along with generation and execution durations.
+2. **Prompt Construction:** Build generation prompts without exposing expected outputs or test cases.
+3. **Code Generation:** Generate responses through the configured inference runtime.
+4. **Code Extraction:** Extract generated Python implementations where execution is required.
+5. **Code Execution:** Submit generated code to an execution backend.
+6. **Deterministic Evaluation:** Execute test cases and compare actual outputs with expected outputs.
+7. **LLM Evaluation:** Evaluate generated responses against task-specific weighted rubrics.
+8. **Result Collection:** Preserve generated responses, code, execution information, judge scores, and individual test outcomes.
+9. **Reporting:** Calculate task-level and dataset-level metrics.
 
-Generated code is executed through an execution backend rather than directly in the evaluator process. The current development workflow uses a remote Docker worker, allowing inference and evaluation orchestration to run on the desktop while code execution takes place on another machine.
+Generated code is executed through an execution backend rather than directly in the evaluator process. The development workflow supports local Docker execution and a remote Docker worker, allowing inference and evaluation orchestration to run separately from code execution.
 
-The evaluation workflow currently has its own entry point rather than being registered as an experiment type in the YAML benchmark orchestrator.
+### LLM-as-a-Judge
 
-#### LLM-as-a-Judge Scoring
+For tasks where deterministic expected outputs are unsuitable, the evaluator supports rubric-based LLM-as-a-judge evaluation.
 
-For tasks where deterministic expected outputs are unsuitable, the evaluator
-will support rubric-based LLM-as-a-judge evaluation.
+Each task defines a rubric containing:
 
-The initial implementation uses a five-point integer scoring scale for
-individual rubric criteria:
+- A criterion name.
+- A description of the expected quality.
+- A relative criterion weight.
+- An optional deterministic-evidence requirement.
+
+Individual criteria receive integer scores on a five-point scale.
 
 | Score | Interpretation |
 |---|---|
@@ -115,31 +103,31 @@ individual rubric criteria:
 | 4 | Good |
 | 5 | Excellent |
 
-Each criterion receives an individual score and supporting explanation.
 Criterion weights are used to calculate a weighted overall score.
 
-**Scoring scale rationale**
+The initial implementation uses a five-point scale as a practical balance between interpretability and rating granularity. It is not assumed to be universally more accurate than other scoring ranges. Judge calibration and consistency remain areas for future validation.
 
-The five-point scale was selected as a practical balance between
-interpretability and rating granularity. A survey of LLM-as-a-judge research
-identifies 1–3, 1–5, and 1–10 as established discrete scoring ranges.
-Five-point rubric-based scoring is therefore a recognized approach rather
-than a project-specific scoring convention.
+### Hybrid Evaluation and Deterministic Score Constraints
 
-The choice does not imply that five points are universally more accurate
-than seven or ten. More rating options can provide additional granularity,
-but LLM judges may not reliably distinguish adjacent ratings. Research such
-as CheckEval also highlights rating inconsistency as a limitation of
-conventional Likert-style LLM evaluation.
+Hybrid evaluation provides both deterministic execution evidence and qualitative judge assessment.
 
-The scale will be treated as an initial design decision and can be revisited
-through validation against human-rated examples.
+The judge receives execution information, including test outcomes, expected and actual outputs, execution errors, and other relevant diagnostics.
 
-**References**
+Deterministic test results provide authoritative evidence for functional correctness, while the judge independently evaluates qualitative aspects such as code quality and explanation.
 
-- [A Survey on LLM-as-a-Judge (2026)](https://doi.org/10.1016/j.xinn.2025.101253)
-- [CheckEval: A Reliable LLM-as-a-Judge Framework for Evaluating Text
-  Generation Using Checklists (EMNLP 2025)](https://aclanthology.org/2025.emnlp-main.796/)
+An additional scoring safeguard prevents the judge from assigning unjustifiably high scores to criteria explicitly marked as requiring deterministic evidence.
+
+Current constraints:
+
+| Deterministic outcome | Maximum criterion score |
+|---|---:|
+| All tests pass | No adjustment |
+| Some tests fail | 3/5 |
+| No tests pass or execution fails | 1/5 |
+
+Only flagged rubric criteria are constrained. Qualitative criteria remain unchanged.
+
+This approach reduces the impact of judge hallucinations and inconsistent assessments when execution results directly contradict a claimed implementation's correctness.
 
 ## Implemented Features
 
@@ -155,7 +143,7 @@ through validation against human-rated examples.
 
 - Configurable warmup runs and measured iterations.
 - Individual measurement tracking.
-- Failure-aware execution that continues after unsuccessful requests.
+- Failure-aware execution.
 - Separate tracking of successful and failed iterations.
 - Sequential experiment execution through the YAML-driven orchestrator.
 
@@ -183,7 +171,7 @@ through validation against human-rated examples.
 - Per-iteration resource statistics.
 - Graceful handling of unavailable monitoring capabilities.
 
-Hardware monitoring is best-effort: unavailable hardware information generates warnings rather than preventing benchmark execution.
+Hardware monitoring is best-effort. Unavailable hardware information generates warnings rather than preventing benchmark execution.
 
 ### Environment Metadata
 
@@ -204,21 +192,35 @@ Hardware monitoring is best-effort: unavailable hardware information generates w
 
 ### Model Quality Evaluation
 
-- Dataset metadata and task loading from YAML and JSONL files.
+- Dataset metadata and task loading from YAML and JSONL.
 - Dataset and task validation.
 - Structured Python code-generation evaluation tasks.
 - Prompt construction that excludes test cases and expected outputs.
 - Ollama-based code generation through the runtime abstraction.
-- Generated-code cleanup before execution.
+- Generated-code extraction and cleanup.
 - Test harness generation and individual test-case evaluation.
 - Execution through local Docker or remote execution backends.
 - Handling of generation failures, execution errors, timeouts, and malformed results.
 - Preservation of generated code and execution details in task results.
-- Task-level and dataset-level accuracy metrics.
-- Generation, execution, and total evaluation duration reporting.
-- Per-task results and detailed failure reporting.
+- Deterministic, LLM-as-a-judge, and hybrid evaluation strategies.
+- Weighted rubric scoring.
+- Execution-aware judge prompts.
+- Deterministic evidence-based score constraints.
+- Task-level and dataset-level evaluation metrics.
+- Detailed failure reporting.
 
-The initial evaluation dataset contains ten Python function-generation tasks with sixty deterministic test cases.
+The initial evaluation implementation focuses on Python code-generation tasks while retaining a language field for future language support.
+
+### Model Comparison
+
+- YAML-driven multi-model comparison configuration.
+- Sequential evaluation across multiple models.
+- Shared dataset, generation parameters, and judge configuration.
+- Per-model task and test-case results.
+- Judge score summaries.
+- Generation and evaluation duration reporting.
+- GPU and system memory measurements.
+- Structured JSON result persistence.
 
 ### Code Execution Infrastructure
 
@@ -234,25 +236,27 @@ The execution infrastructure separates model inference from generated-code execu
 
 ### JSON Persistence
 
-Benchmark experiment executions are saved as structured JSON documents containing:
+Benchmark and evaluation executions are saved as structured JSON documents.
 
-- Execution metadata and configuration.
-- Environment information.
-- Warmup summary.
-- Individual measured results.
-- Performance and reliability analysis.
+Results preserve relevant execution metadata, including:
+
+- Execution identifiers and UTC timestamps.
+- Dataset and model information.
+- Generation configuration.
+- Generated responses and code.
+- Individual test-case outcomes.
+- Judge scores and explanations.
+- Performance and reliability metrics.
 - Resource monitoring data.
-- Collection warnings.
+- Execution errors and warnings.
 
-Results include unique execution identifiers and UTC timestamps to support reproducibility and future analysis.
-
-Local benchmark results are separated from curated published results.
+Local experiment results are separated from curated published results.
 
 ## Benchmark Results
 
 ### Initial Benchmark Baseline
 
-The initial benchmark uses **Qwen2.5-Coder 7B** through Ollama.
+The initial benchmark uses Qwen2.5-Coder 7B through Ollama.
 
 | Configuration | Value |
 |---|---|
@@ -265,8 +269,6 @@ The initial benchmark uses **Qwen2.5-Coder 7B** through Ollama.
 | Measured iterations | 5 |
 | Temperature | 0.0 |
 
-#### Results
-
 | Metric | Mean |
 |---|---:|
 | Client latency | 426.3 ms |
@@ -278,7 +280,7 @@ The initial benchmark uses **Qwen2.5-Coder 7B** through Ollama.
 
 All five measured requests completed successfully.
 
-These results establish an initial baseline, not a comparative model ranking. More workloads, configurations, and runtimes are needed before drawing broader conclusions.
+These results establish an initial baseline, not a comparative model ranking.
 
 ### Sustained Inference Stress Test
 
@@ -290,24 +292,23 @@ A separate 100-iteration benchmark was executed using the YAML experiment framew
 | Runtime | Ollama |
 | GPU | NVIDIA RTX 3080 10GB |
 | System RAM | 32GB |
-| Workload | Repeated code-generation requests |
 | Warmup runs | 2 |
 | Measured iterations | 100 |
 | Maximum generated tokens | 300 |
 | Temperature | 0.0 |
 | Total execution time | 247.76 seconds |
 
-#### Performance Results
+#### Performance
 
-| Metric | Mean | Minimum | Maximum |
-|---|---:|---:|---:|
-| Client latency | 2.394 sec | 2.329 sec | 2.529 sec |
-| Time to first token | 29.36 ms | 15.23 ms | 32.46 ms |
-| Generation throughput | 127.18 tokens/sec | 120.25 tokens/sec | 130.85 tokens/sec |
+| Metric | Mean |
+|---|---:|
+| Client latency | 2.394 sec |
+| Time to first token | 29.36 ms |
+| Generation throughput | 127.18 tokens/sec |
 
-Client-observed latency had a standard deviation of approximately 47 ms, indicating relatively consistent performance across the repeated requests.
+Client-observed latency had a standard deviation of approximately 47 ms, indicating relatively consistent performance across repeated requests.
 
-#### Reliability Results
+#### Reliability
 
 | Metric | Result |
 |---|---:|
@@ -317,11 +318,6 @@ Client-observed latency had a standard deviation of approximately 47 ms, indicat
 | Success rate | 100% |
 | Failure rate | 0% |
 | Longest consecutive failures | 0 |
-| Warnings | 0 |
-
-All 100 requests completed successfully, and all individual results were persisted.
-
-The recovery rate was not applicable because no failures occurred during the test. Failure recovery is covered by analysis tests but was not exercised through an actual runtime failure in this stress-test execution.
 
 #### Resource Usage
 
@@ -335,40 +331,27 @@ The recovery rate was not applicable because no failures occurred during the tes
 During measured inference:
 
 - Average GPU memory usage was approximately 6.89 GB.
-- Peak GPU memory usage averaged approximately 6.89 GB.
 - Average GPU utilization was approximately 94.7%.
 - Average system RAM usage was approximately 13.75 GB.
 - No obvious progressive memory accumulation or sustained performance degradation was observed.
 
 Resource snapshots represent system-wide measurements, not exclusively model-attributed memory usage.
 
-#### Stress-Test Assessment
-
-This experiment validates that the existing benchmark pipeline can sustain 100 sequential inference requests while collecting performance and resource measurements, calculating reliability statistics, and persisting the complete execution.
-
-All requests generated the configured maximum of 300 tokens. Consequently, this test evaluates sustained inference behavior rather than task correctness or code quality.
-
-The experiment also does not test concurrent inference, multiple models, or actual runtime failure and recovery.
-
-The YAML configuration is retained as a reusable stress-test and regression-testing example for future changes to the benchmark runner, monitoring, runtime integrations, and experiment orchestration.
+This experiment validates sustained sequential inference and resource collection. It does not evaluate concurrent inference, task correctness, or actual runtime failure and recovery.
 
 ## Model Evaluation Results
 
 ### Python Basics — Initial Evaluation
 
-The first end-to-end code-generation evaluation uses the `python-basics` dataset and Qwen2.5-Coder 7B through Ollama.
+An initial end-to-end evaluation used the `python-basics` dataset and Qwen2.5-Coder 7B through Ollama.
 
 | Configuration | Value |
 |---|---|
 | Dataset | python-basics |
 | Dataset version | 1.0.0 |
 | Model | Qwen2.5-Coder 7B |
-| Runtime | Ollama |
-| Language | Python |
 | Tasks | 10 |
 | Test cases | 60 |
-
-#### Results
 
 | Metric | Result |
 |---|---:|
@@ -380,15 +363,130 @@ The first end-to-end code-generation evaluation uses the `python-basics` dataset
 | Remote execution duration | 13.61 sec |
 | Total evaluation duration | 20.62 sec |
 
-All ten tasks passed every test case in this evaluation run.
+All ten tasks passed every test case.
 
-The dataset includes tasks covering string manipulation, collections, searching, recursion, nested lists, and basic mathematical logic.
+This was an initial result on a relatively small deterministic dataset, not a general measure of coding ability.
 
-#### Evaluation Scope
+### Python Coding Gauntlet — Nine-Model Comparison
 
-This result demonstrates that the dataset-loading, generation, execution, and scoring workflow operates end to end.
+The latest comparison evaluates nine local code-generation models using the `python-coding-gauntlet` dataset.
 
-It is an initial result on a relatively small deterministic dataset, not a general measure of coding ability. Additional datasets, more difficult tasks, broader edge cases, and comparisons across models are needed before drawing meaningful conclusions about relative model quality.
+| Configuration | Value |
+|---|---|
+| Dataset | python-coding-gauntlet |
+| Dataset version | 1.2.0 |
+| Tasks | 5 |
+| Hybrid tasks | 3 |
+| LLM-as-a-judge tasks | 2 |
+| Deterministic test cases | 13 |
+| Temperature | 0.0 |
+| Maximum generation tokens | 1,000 |
+| Judge model | qwen2.5:3b |
+| Inference runtime | Ollama |
+| Execution backend | Remote Docker worker |
+| Total comparison duration | 287.04 seconds |
+
+The comparison ran on an NVIDIA RTX 3080 10GB system with approximately 32GB of RAM.
+
+#### Models Evaluated
+
+- Qwen2.5-Coder 1.5B
+- Qwen2.5-Coder 3B
+- Qwen2.5-Coder 7B
+- DeepSeek-Coder 1.3B
+- DeepSeek-Coder 6.7B
+- StarCoder2 3B
+- StarCoder2 7B
+- CodeGemma 2B
+- Yi-Coder 1.5B
+
+#### Comparison Results
+
+| Model | Tasks passed | Tests passed | Tasks judged | Average judge score |
+|---|---:|---:|---:|---:|
+| Qwen2.5-Coder 1.5B | 3/5 | 4/13 | 5/5 | 3.27/5 |
+| Qwen2.5-Coder 3B | 3/5 | 8/13 | 4/5 | 3.39/5 |
+| Qwen2.5-Coder 7B | 4/5 | 13/13 | 4/5 | 3.91/5 |
+| DeepSeek-Coder 1.3B | 2/5 | 5/13 | 4/5 | 3.29/5 |
+| DeepSeek-Coder 6.7B | 3/5 | 4/13 | 5/5 | 3.21/5 |
+| StarCoder2 3B | 2/5 | 5/13 | 4/5 | 2.81/5 |
+| StarCoder2 7B | 1/5 | 0/13 | 4/5 | 2.65/5 |
+| CodeGemma 2B | 1/5 | 0/13 | 3/5 | 2.90/5 |
+| Yi-Coder 1.5B | 4/5 | 9/13 | 4/5 | 3.84/5 |
+
+Task pass counts reflect the evaluator's combined task-level success reporting. A task may have passing deterministic tests but still not be counted as passed if its judge evaluation fails.
+
+Average judge scores include successfully evaluated tasks only. Models with judge errors therefore have fewer judged tasks, and their averages should be interpreted accordingly.
+
+#### Generation Performance
+
+| Model | Generation time | Average generation per task |
+|---|---:|---:|
+| Qwen2.5-Coder 1.5B | 11.87 sec | 2.37 sec |
+| Qwen2.5-Coder 3B | 23.98 sec | 4.80 sec |
+| Qwen2.5-Coder 7B | 26.66 sec | 5.33 sec |
+| DeepSeek-Coder 1.3B | 9.04 sec | 1.81 sec |
+| DeepSeek-Coder 6.7B | 43.00 sec | 8.60 sec |
+| StarCoder2 3B | 24.70 sec | 4.94 sec |
+| StarCoder2 7B | 23.91 sec | 4.78 sec |
+| CodeGemma 2B | 19.37 sec | 3.87 sec |
+| Yi-Coder 1.5B | 13.58 sec | 2.72 sec |
+
+Generation time measures model generation across the five tasks. It does not include the entire evaluation duration.
+
+#### Key Observations
+
+- **Qwen2.5-Coder 7B** achieved the strongest deterministic result, passing all 13 test cases, with a 3.91/5 average judge score across successfully judged tasks.
+- **Yi-Coder 1.5B** achieved 9/13 deterministic tests and a 3.84/5 average judge score.
+- **Qwen2.5-Coder 3B** passed 8/13 deterministic tests, demonstrating that a smaller model can still perform reasonably well on this workload.
+- **StarCoder2 7B** and **CodeGemma 2B** passed none of the deterministic tests in this comparison.
+- **DeepSeek-Coder 1.3B** had the shortest total generation time at 9.04 seconds, but passed only 5/13 deterministic tests.
+
+These findings illustrate why model selection should consider multiple dimensions rather than relying exclusively on model size, inference speed, or judge scores.
+
+#### Deterministic Scoring Safeguard Validation
+
+The comparison also validated the deterministic evidence safeguard.
+
+Examples:
+
+| Model | Task | Tests passed | Functional criterion score |
+|---|---|---:|---:|
+| Qwen2.5-Coder 1.5B | log-analyzer | 0/5 | 1/5 |
+| Qwen2.5-Coder 1.5B | lru-cache | 0/4 | 1/5 |
+| DeepSeek-Coder 1.3B | debug-off-by-one | 1/4 | 3/5 |
+| Qwen2.5-Coder 7B | log-analyzer | 5/5 | 4/5 |
+| Yi-Coder 1.5B | log-analyzer | 5/5 | 4/5 |
+
+Qualitative rubric criteria remained unaffected by the safeguard.
+
+The results demonstrate that deterministic evidence can prevent the judge from assigning high functional-correctness scores to implementations that fail their tests.
+
+#### Comparison Limitations
+
+The experiment is an initial comparative evaluation, not a definitive model ranking.
+
+Known limitations include:
+
+- The dataset contains only five tasks and 13 deterministic test cases.
+- The evaluation focuses on Python code generation.
+- Results come from one hardware environment and one inference runtime.
+- Judge responses can contain malformed JSON, unexpected criterion names, duplicate criteria, or scores outside the allowed range.
+- Judge failures can reduce the number of successfully evaluated tasks.
+- Some model outputs fail code extraction or execution.
+- The retry-logic and complexity-analysis tasks use LLM-as-a-judge rather than deterministic execution.
+- The debug-off-by-one task requests invalid chunk-size handling, but its current deterministic test cases do not explicitly test that behavior.
+- The comparison does not establish performance across repeated independent runs or different hardware configurations.
+
+The results should be treated as a reproducible initial experiment rather than a universal ranking of these models.
+
+The comparison configuration is available at:
+
+`examples/comparison/python-coding-gauntlet.yaml`
+
+The dataset is stored under:
+
+`evaluation/datasets/python-coding-gauntlet/`
 
 ## Project Structure
 
@@ -404,11 +502,12 @@ local-llm-evaluator/
 │   └── runner.py
 ├── evaluation/
 │   ├── datasets/
-│   │   └── python-basics/
+│   │   └── python-coding-gauntlet/
 │   │       ├── metadata.yaml
 │   │       └── tasks.jsonl
 │   ├── dataset_loader.py
 │   ├── harness.py
+│   ├── judge.py
 │   ├── models.py
 │   ├── results.py
 │   └── runner.py
@@ -428,7 +527,8 @@ local-llm-evaluator/
 │   ├── persistence.py
 │   ├── registry.py
 │   ├── run.py
-│   └── run_evaluation.py
+│   ├── run_evaluation.py
+│   └── run_model_comparison.py
 ├── monitoring/
 ├── runtimes/
 │   ├── base.py
@@ -438,9 +538,9 @@ local-llm-evaluator/
 │   ├── middleware.py
 │   └── models.py
 ├── examples/
-│   └── benchmark/
-│       ├── basic-code-generation.yaml
-│       └── stress-test.yaml
+│   ├── benchmark/
+│   ├── comparison/
+│   └── hybrid-evaluation/
 ├── tests/
 │   ├── benchmark/
 │   ├── evaluation/
@@ -478,7 +578,18 @@ Create and activate a virtual environment:
 
 ```bash
 python -m venv .venv
+```
+
+On Windows Git Bash:
+
+```bash
 source .venv/Scripts/activate
+```
+
+On Linux or macOS:
+
+```bash
+source .venv/bin/activate
 ```
 
 Install dependencies:
@@ -487,10 +598,11 @@ Install dependencies:
 pip install -r requirements.txt
 ```
 
-Pull the initial benchmark and evaluation model:
+Pull the initial generation and judge models:
 
 ```bash
 ollama pull qwen2.5-coder:7b
+ollama pull qwen2.5:3b
 ```
 
 ### Run a Benchmark Experiment
@@ -511,17 +623,31 @@ Benchmark experiment results are saved under `results/local/`.
 
 ### Run a Model Evaluation
 
-The initial evaluation runs the complete `python-basics` dataset:
+The evaluation runner executes the configured dataset:
 
 ```bash
 python -m experiments.run_evaluation
 ```
 
-The evaluation runner uses Ollama to generate code and an execution backend to run the test harness.
+The runner uses Ollama to generate code and an execution backend to execute deterministic tests.
 
-#### Configure the Remote Execution Worker
+### Run a Model Comparison
 
-The current development setup runs inference and evaluation orchestration on the desktop while delegating generated-code execution to a separate machine running Docker.
+Configure the models and generation parameters in:
+
+`examples/comparison/python-coding-gauntlet.yaml`
+
+Run the comparison:
+
+```bash
+python -m experiments.run_model_comparison examples/comparison/python-coding-gauntlet.yaml
+```
+
+The comparison runner loads the selected dataset, evaluates each configured model sequentially, and saves a timestamped JSON result under `results/local/`.
+
+### Configure the Remote Execution Worker
+
+The development setup runs inference and evaluation orchestration on the desktop while delegating generated-code execution to a separate machine running Docker.
 
 On the worker machine:
 
@@ -550,7 +676,7 @@ $env:LLM_EVAL_WORKER_URL = "http://<worker-address>:8765"
 $env:LLM_EVAL_WORKER_TOKEN = "<shared-secret>"
 ```
 
-The worker exposes the following endpoints:
+The worker exposes:
 
 - `GET /api/v1/health` — reports worker availability and execution backend.
 - `POST /api/v1/execute` — accepts code execution requests and requires the `X-Worker-Token` authentication header.
@@ -559,11 +685,7 @@ The worker uses Docker to isolate generated-code execution. It currently permits
 
 The worker URL defaults to `http://127.0.0.1:8765` when `LLM_EVAL_WORKER_URL` is not set. The authentication token must be configured on both machines and must match.
 
-Once the worker is running and reachable, execute the evaluation from the desktop:
-
-```bash
-python -m experiments.run_evaluation
-```
+Once the worker is running and reachable, execute the evaluation or comparison from the desktop.
 
 ### Run Tests
 
@@ -596,27 +718,28 @@ python -m pytest -v
 - [x] Sustained inference stress testing.
 - [x] End-to-end experiment execution and result persistence.
 
-Hardware monitoring and profiling are considered complete for the current feature scope. Hardware capacity profiling and additional workload scenarios are deferred until broader model and runtime support is available.
+Hardware monitoring and profiling are considered complete for the current feature scope. Hardware capacity profiling and additional workload scenarios are deferred.
 
 ### Phase 3 — Model Quality Evaluation
 
 - [x] Dataset-driven task evaluation.
-- [x] Initial Python code-generation evaluation.
 - [x] Dataset loading and validation.
 - [x] Isolated execution and testing of generated code.
 - [x] Local and remote execution backend interfaces.
 - [x] Task-level and dataset-level correctness metrics.
-- [x] Evaluation result reporting.
+- [x] Deterministic evaluation.
+- [x] Rubric-based LLM-as-a-judge evaluation.
+- [x] Hybrid evaluation combining execution evidence and judge scoring.
+- [x] Deterministic evidence-based score constraints.
+- [x] Multi-model comparison runner.
+- [x] Structured comparison result persistence.
 - [ ] Broader code-generation datasets and difficulty levels.
 - [ ] Code understanding evaluation.
 - [ ] Structured extraction evaluation.
 - [ ] Additional task-specific quality metrics.
-- [ ] Model comparisons across evaluation workloads.
-- [ ] LLM-as-judge evaluation for tasks without deterministic expected outputs.
+- [ ] Judge calibration and reliability improvements.
 
-Quality evaluation uses its own runner and result schemas rather than being folded into performance benchmarking.
-
-### Future Phases
+### Future Work
 
 - [ ] Additional inference runtime integrations.
   - [ ] llama.cpp
@@ -628,7 +751,6 @@ Quality evaluation uses its own runner and result schemas rather than being fold
 - [ ] Application-level evaluation integrations.
   - [ ] LangChain
   - [ ] LangGraph
-  - [ ] Additional application and agent frameworks
 - [ ] Retrieval-augmented generation (RAG) evaluation.
 - [ ] Agent workflow evaluation.
 - [ ] Safety and robustness evaluation.
@@ -643,6 +765,6 @@ The long-term goal is to evolve this project from a local benchmarking tool into
 
 Given a particular workload, hardware environment, and operational constraints, the evaluator should help identify suitable models and configurations while making the underlying performance, quality, resource consumption, and reliability tradeoffs transparent.
 
-Rather than optimizing for a single benchmark score, the project aims to help answer a more practical question:
+Rather than optimizing for a single benchmark score, the project aims to answer a more practical question:
 
 **Which model is the best fit for this application, and what tradeoffs come with that choice?**
