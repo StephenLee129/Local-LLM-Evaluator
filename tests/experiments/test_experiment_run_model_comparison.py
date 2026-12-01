@@ -1,6 +1,6 @@
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call
+from unittest.mock import ANY, MagicMock, call
 
 import experiments.run_model_comparison as comparison_module
 
@@ -118,11 +118,16 @@ def test_main_uses_config_to_run_and_save_comparison(monkeypatch):
 
     evaluation_runner_factory.assert_called_once_with(
         runtime=generation_runtime,
-        execution_backend=None,
+        execution_backend=ANY,
         temperature=0.2,
         max_tokens=500,
         judge_runtime=judge_runtime,
         judge_config=expected_judge_config,
+    )
+
+    assert isinstance(
+        evaluation_runner_factory.call_args.kwargs["execution_backend"],
+        comparison_module.RemoteExecutionBackend,
     )
 
     comparison_runner_factory.assert_called_once_with(

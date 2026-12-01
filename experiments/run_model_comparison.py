@@ -7,6 +7,7 @@ from evaluation.dataset_loader import load_dataset
 from evaluation.models import JudgeConfig
 from evaluation.persistence import save_comparison_result
 from evaluation.runner import EvaluationRunner
+from execution.remote_runner import RemoteExecutionBackend
 from experiments.comparison_config_loader import load_comparison_config
 from runtimes.ollama import OllamaRuntime
 
@@ -71,9 +72,20 @@ def print_comparison_summary(result) -> None:
             else None
         )
 
+        deterministic_tests = (
+            f"{evaluation.passed_test_cases}/"
+            f"{evaluation.total_test_cases}"
+            if evaluation.total_test_cases
+            else "N/A"
+        )
+
         resource_statistics = model_result.resource_statistics
 
         metrics[model_result.model] = {
+            "Tasks passed": (
+                f"{evaluation.passed_tasks}/{evaluation.total_tasks}"
+            ),
+            "Tests passed": deterministic_tests,
             "Tasks judged": (
                 f"{len(judged_tasks)}/{evaluation.total_tasks}"
             ),
@@ -167,21 +179,32 @@ def print_comparison_summary(result) -> None:
 
         print(row)
 
-    print("\n--- Per-Task Judge Scores ---")
+    print("\n--- Per-Task Results ---")
 
     for model_result in result.model_results:
         print(f"\n{model_result.model}")
 
         for task in model_result.evaluation.task_results:
+            status = "PASSED" if task.success else "FAILED"
+
+            test_summary = ""
+
+            if task.test_case_results:
+                passed = sum(
+                    test.passed for test in task.test_case_results
+                )
+                total = len(task.test_case_results)
+                test_summary = f" | Tests: {passed}/{total}"
+
+            print(f"  {task.task_id}: {status}{test_summary}")
+
             if task.judge_result is not None:
                 print(
-                    f"  {task.task_id}: "
+                    f"    Judge score: "
                     f"{task.judge_result.overall_score:.2f}/5"
                 )
             elif task.judge_error:
-                print(f"  {task.task_id}: Judge error - {task.judge_error}")
-            else:
-                print(f"  {task.task_id}: Not judged")
+                print(f"    Judge error: {task.judge_error}")
 
     print("\n--- Comparison Details ---")
     print(f"Dataset: {result.dataset_name} v{result.dataset_version}")
@@ -236,7 +259,7 @@ def main(argv: list[str] | None = None) -> None:
 
     evaluation_runner = EvaluationRunner(
         runtime=generation_runtime,
-        execution_backend=None,
+        execution_backend=RemoteExecutionBackend(),
         temperature=config.temperature,
         max_tokens=config.max_tokens,
         judge_runtime=judge_runtime,

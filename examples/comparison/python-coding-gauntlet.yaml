@@ -1,15 +1,15 @@
 dataset: python-coding-gauntlet
 
 models:
-  # - qwen2.5-coder:1.5b
+  - qwen2.5-coder:1.5b
   - qwen2.5-coder:3b
   - qwen2.5-coder:7b
-  # - deepseek-coder:1.3b
-  # - deepseek-coder:6.7b
-  # - starcoder2:3b
-  # - starcoder2:7b
-  # - codegemma:2b
-  # - yi-coder:1.5b
+  - deepseek-coder:1.3b
+  - deepseek-coder:6.7b
+  - starcoder2:3b
+  - starcoder2:7b
+  - codegemma:2b
+  - yi-coder:1.5b
   # - qwen3:4b
 
 temperature: 0.0
