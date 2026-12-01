@@ -11,9 +11,13 @@ from evaluation.models import (
 )
 from evaluation.persistence import (
     comparison_result_to_dict,
+    evaluation_result_to_dict,
     generate_comparison_filename,
+    generate_evaluation_filename,
     save_comparison_result,
+    save_evaluation_result,
     serialize_comparison_result,
+    serialize_evaluation_result,
 )
 from evaluation.results import (
     CriterionScore,
@@ -238,3 +242,92 @@ def test_serialize_comparison_result_preserves_judge_results():
     assert config["judge"]["runtime"] == "ollama"
     assert config["judge"]["temperature"] == 0.0
     assert config["judge"]["max_tokens"] == 1000
+
+def create_standalone_evaluation_result():
+    return EvaluationResult(
+        dataset_name="Hybrid Python Evaluation",
+        dataset_version="1.2.0",
+        task_results=[
+            TaskEvaluationResult(
+                task_id="debug-off-by-one",
+                generated_response="def chunk_list(items, size): return []",
+                generation_result=GenerationResult(
+                    output="def chunk_list(items, size): return []",
+                    total_duration_seconds=2.0,
+                    generated_tokens=30,
+                ),
+                evaluation_strategy="hybrid",
+            )
+        ],
+        total_duration_seconds=5.0,
+        config=EvaluationConfig(
+            generation=GenerationConfig(
+                model="qwen2.5-coder:7b",
+                runtime="ollama",
+                temperature=0.0,
+                max_tokens=1000,
+            ),
+            judge=JudgeConfig(
+                model="qwen2.5:3b",
+                runtime="ollama",
+                temperature=0.0,
+                max_tokens=700,
+            ),
+        ),
+    )
+
+
+def test_evaluation_result_to_dict():
+    result = create_standalone_evaluation_result()
+
+    data = evaluation_result_to_dict(result)
+
+    assert data["dataset_name"] == "Hybrid Python Evaluation"
+    assert data["dataset_version"] == "1.2.0"
+    assert data["total_duration_seconds"] == 5.0
+    assert len(data["task_results"]) == 1
+    assert data["task_results"][0]["task_id"] == "debug-off-by-one"
+    assert data["task_results"][0]["evaluation_strategy"] == "hybrid"
+    assert data["config"]["generation"]["model"] == "qwen2.5-coder:7b"
+    assert data["config"]["judge"]["model"] == "qwen2.5:3b"
+
+
+def test_serialize_evaluation_result():
+    result = create_standalone_evaluation_result()
+
+    serialized = serialize_evaluation_result(result)
+    data = json.loads(serialized)
+
+    assert data["dataset_name"] == "Hybrid Python Evaluation"
+    assert data["task_results"][0]["generated_response"] == (
+        "def chunk_list(items, size): return []"
+    )
+
+
+def test_generate_evaluation_filename():
+    result = create_standalone_evaluation_result()
+
+    filename = generate_evaluation_filename(result)
+
+    assert filename.endswith(
+        "_Hybrid-Python-Evaluation_evaluation.json"
+    )
+
+
+def test_save_evaluation_result(tmp_path):
+    result = create_standalone_evaluation_result()
+
+    file_path = save_evaluation_result(
+        result,
+        output_directory=tmp_path,
+    )
+
+    assert file_path.exists()
+    assert file_path.parent == tmp_path
+
+    data = json.loads(file_path.read_text(encoding="utf-8"))
+
+    assert data["dataset_name"] == "Hybrid Python Evaluation"
+    assert data["dataset_version"] == "1.2.0"
+    assert len(data["task_results"]) == 1
+    assert data["task_results"][0]["evaluation_strategy"] == "hybrid"

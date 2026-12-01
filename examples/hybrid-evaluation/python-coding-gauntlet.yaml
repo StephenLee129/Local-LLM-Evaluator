@@ -1,0 +1,20 @@
+dataset: python-coding-gauntlet
+
+# Use "all" or specify task IDs.
+tasks: all
+
+generation:
+  model: qwen2.5-coder:7b
+  runtime: ollama
+  temperature: 0.0
+  max_tokens: 1000
+
+judge:
+  model: qwen2.5:3b
+  runtime: ollama
+  temperature: 0.0
+  max_tokens: 700
+
+execution_backend: remote
+
+output_directory: results/local
