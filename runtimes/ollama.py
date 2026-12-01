@@ -46,6 +46,9 @@ class OllamaRuntime(InferenceRuntime):
             },
         }
 
+        if request.response_format is not None:
+            payload["format"] = request.response_format
+
         if request.max_tokens is not None:
             payload["options"]["num_predict"] = request.max_tokens
 

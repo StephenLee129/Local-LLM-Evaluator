@@ -1,0 +1,16 @@
+name: python-coding-gauntlet
+description: >
+  A five-task evaluation suite designed to compare local coding models
+  across Python reasoning, debugging, implementation, and software design.
+version: "1.0.0"
+language: python
+category: code-generation
+difficulty: intermediate
+tags:
+  - llm-judge
+  - python
+  - debugging
+  - algorithms
+  - software-design
+  - model-comparison
+task_file: tasks.jsonl

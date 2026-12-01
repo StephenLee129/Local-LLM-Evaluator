@@ -326,3 +326,8 @@ class ResourceMonitor:
                 if system_ram else None
             ),
         )
+
+    def calculate_statistics(self) -> ResourceStatistics:
+        """Return aggregate statistics for the collected resource samples."""
+
+        return self._calculate_statistics()

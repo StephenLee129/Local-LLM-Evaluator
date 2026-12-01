@@ -1,6 +1,9 @@
 import time
 from dataclasses import dataclass
+from typing import Callable
 
+from benchmark.models import ResourceStatistics
+from benchmark.monitoring import ResourceMonitor
 from evaluation.models import EvaluationDataset
 from evaluation.results import EvaluationResult
 from evaluation.runner import EvaluationRunner
@@ -12,6 +15,7 @@ class ModelEvaluationResult:
 
     model: str
     evaluation: EvaluationResult
+    resource_statistics: ResourceStatistics | None = None
 
 
 @dataclass
@@ -33,8 +37,13 @@ class ModelComparisonResult:
 class ModelComparisonRunner:
     """Evaluate multiple models against the same dataset."""
 
-    def __init__(self, evaluation_runner: EvaluationRunner):
+    def __init__(
+        self,
+        evaluation_runner: EvaluationRunner,
+        monitor_factory: Callable[[], ResourceMonitor] | None = None,
+    ):
         self.evaluation_runner = evaluation_runner
+        self.monitor_factory = monitor_factory
 
     def evaluate(
         self,
@@ -58,15 +67,33 @@ class ModelComparisonRunner:
         for model in models:
             print(f"\nEvaluating model: {model}")
 
-            result = self.evaluation_runner.evaluate(
-                dataset=dataset,
-                model=model,
-            )
+            resource_statistics = None
+
+            if self.monitor_factory is not None:
+                monitor = self.monitor_factory()
+                monitor.start()
+
+                try:
+                    result = self.evaluation_runner.evaluate(
+                        dataset=dataset,
+                        model=model,
+                    )
+                finally:
+                    monitor.stop()
+
+                resource_statistics = monitor.calculate_statistics()
+
+            else:
+                result = self.evaluation_runner.evaluate(
+                    dataset=dataset,
+                    model=model,
+                )
 
             model_results.append(
                 ModelEvaluationResult(
                     model=model,
                     evaluation=result,
+                    resource_statistics=resource_statistics,
                 )
             )
 

@@ -56,6 +56,70 @@ def create_request():
         prompt="Test prompt",
     )
 
+def test_ollama_includes_response_format_when_configured(monkeypatch):
+    runtime = OllamaRuntime()
+
+    response = MockResponse(
+        lines=[
+            json.dumps(
+                {
+                    "response": '{"result": "success"}',
+                    "done": True,
+                }
+            )
+        ]
+    )
+
+    captured_payload = {}
+
+    def mock_post(url, json, **kwargs):
+        captured_payload.update(json)
+        return response
+
+    monkeypatch.setattr(
+        "runtimes.ollama.requests.post",
+        mock_post,
+    )
+
+    request = GenerationRequest(
+        model="qwen2.5:3b",
+        prompt="Return JSON.",
+        response_format="json",
+    )
+
+    runtime.generate(request)
+
+    assert captured_payload["format"] == "json"
+
+
+def test_ollama_omits_response_format_when_not_configured(monkeypatch):
+    runtime = OllamaRuntime()
+
+    response = MockResponse(
+        lines=[
+            json.dumps(
+                {
+                    "response": "Normal response.",
+                    "done": True,
+                }
+            )
+        ]
+    )
+
+    captured_payload = {}
+
+    def mock_post(url, json, **kwargs):
+        captured_payload.update(json)
+        return response
+
+    monkeypatch.setattr(
+        "runtimes.ollama.requests.post",
+        mock_post,
+    )
+
+    runtime.generate(create_request())
+
+    assert "format" not in captured_payload
 
 @pytest.mark.parametrize(
     ("exception", "expected_category"),

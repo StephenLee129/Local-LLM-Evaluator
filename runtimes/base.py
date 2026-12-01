@@ -10,6 +10,7 @@ class GenerationRequest:
     prompt: str
     temperature: float = 0.0
     max_tokens: int | None = None
+    response_format: str | dict | None = None
 
 
 @dataclass
@@ -26,6 +27,7 @@ class GenerationResult:
     generation_duration_seconds: float | None = None
     runtime_total_duration_seconds: float | None = None
 
+
 class InferenceRuntime(ABC):
     """Common interface implemented by inference runtimes."""
 
@@ -39,6 +41,7 @@ class InferenceRuntime(ABC):
     def generate(self, request: GenerationRequest) -> GenerationResult:
         """Generate a response using the configured inference runtime."""
         pass
+
 
 class InferenceRuntimeError(Exception):
     """Represents an error encountered during model inference."""

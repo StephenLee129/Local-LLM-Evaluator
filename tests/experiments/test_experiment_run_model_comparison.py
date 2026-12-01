@@ -1,6 +1,6 @@
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import experiments.run_model_comparison as comparison_module
 
@@ -33,16 +33,20 @@ def test_main_uses_config_to_run_and_save_comparison(monkeypatch):
     load_config = MagicMock(return_value=config)
     load_dataset = MagicMock(return_value=dataset)
 
-    runtime = MagicMock()
-    execution_backend = MagicMock()
+    generation_runtime = MagicMock()
+    generation_runtime.runtime_name = "ollama"
+
+    judge_runtime = MagicMock()
+    judge_runtime.runtime_name = "ollama"
+
+    runtime_factory = MagicMock(
+        side_effect=[generation_runtime, judge_runtime]
+    )
+
     evaluation_runner = MagicMock()
     comparison_runner = MagicMock()
     comparison_runner.evaluate.return_value = result
 
-    ollama_runtime_factory = MagicMock(return_value=runtime)
-    execution_backend_factory = MagicMock(
-        return_value=execution_backend
-    )
     evaluation_runner_factory = MagicMock(
         return_value=evaluation_runner
     )
@@ -66,12 +70,7 @@ def test_main_uses_config_to_run_and_save_comparison(monkeypatch):
     monkeypatch.setattr(
         comparison_module,
         "OllamaRuntime",
-        ollama_runtime_factory,
-    )
-    monkeypatch.setattr(
-        comparison_module,
-        "RemoteExecutionBackend",
-        execution_backend_factory,
+        runtime_factory,
     )
     monkeypatch.setattr(
         comparison_module,
@@ -104,21 +103,31 @@ def test_main_uses_config_to_run_and_save_comparison(monkeypatch):
         / "python-intermediate"
     )
 
+    expected_judge_config = comparison_module.JudgeConfig(
+        model="qwen2.5:3b",
+        runtime="ollama",
+        temperature=0.0,
+        max_tokens=700,
+    )
+
     load_config.assert_called_once_with(config_path)
     load_dataset.assert_called_once_with(expected_dataset_path)
 
-    ollama_runtime_factory.assert_called_once_with()
-    execution_backend_factory.assert_called_once_with()
+    runtime_factory.assert_has_calls([call(), call()])
+    assert runtime_factory.call_count == 2
 
     evaluation_runner_factory.assert_called_once_with(
-        runtime=runtime,
-        execution_backend=execution_backend,
+        runtime=generation_runtime,
+        execution_backend=None,
         temperature=0.2,
         max_tokens=500,
+        judge_runtime=judge_runtime,
+        judge_config=expected_judge_config,
     )
 
     comparison_runner_factory.assert_called_once_with(
-        evaluation_runner
+        evaluation_runner,
+        monitor_factory=comparison_module.ResourceMonitor,
     )
 
     comparison_runner.evaluate.assert_called_once_with(

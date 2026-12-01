@@ -2,6 +2,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from benchmark.models import ResourceStatistics
 from evaluation.comparison import (
     ModelComparisonRunner,
     ModelEvaluationResult,
@@ -133,3 +134,73 @@ def test_rejects_duplicate_models(
             dataset,
             ["model-a", "model-a"],
         )
+
+
+def test_collects_resource_statistics_per_model(
+    evaluation_runner,
+    dataset,
+    evaluation_result,
+):
+    statistics = ResourceStatistics(sample_count=5)
+    monitor = MagicMock()
+    monitor.calculate_statistics.return_value = statistics
+
+    monitor_factory = MagicMock(return_value=monitor)
+
+    comparison_runner = ModelComparisonRunner(
+        evaluation_runner,
+        monitor_factory=monitor_factory,
+    )
+
+    evaluation_runner.evaluate.return_value = evaluation_result
+
+    result = comparison_runner.evaluate(
+        dataset,
+        ["model-a", "model-b"],
+    )
+
+    assert monitor_factory.call_count == 2
+    assert monitor.start.call_count == 2
+    assert monitor.stop.call_count == 2
+    assert monitor.calculate_statistics.call_count == 2
+
+    assert all(
+        item.resource_statistics is statistics
+        for item in result.model_results
+    )
+
+
+def test_stops_monitor_when_evaluation_fails(
+    evaluation_runner,
+    dataset,
+):
+    monitor = MagicMock()
+
+    comparison_runner = ModelComparisonRunner(
+        evaluation_runner,
+        monitor_factory=lambda: monitor,
+    )
+
+    evaluation_runner.evaluate.side_effect = RuntimeError(
+        "Evaluation failed"
+    )
+
+    with pytest.raises(RuntimeError, match="Evaluation failed"):
+        comparison_runner.evaluate(dataset, ["model-a"])
+
+    monitor.start.assert_called_once()
+    monitor.stop.assert_called_once()
+    monitor.calculate_statistics.assert_not_called()
+
+
+def test_resource_statistics_are_optional(
+    comparison_runner,
+    evaluation_runner,
+    dataset,
+    evaluation_result,
+):
+    evaluation_runner.evaluate.return_value = evaluation_result
+
+    result = comparison_runner.evaluate(dataset, ["model-a"])
+
+    assert result.model_results[0].resource_statistics is None

@@ -42,6 +42,7 @@ class EvaluationJudge:
             prompt=prompt,
             temperature=self.config.temperature,
             max_tokens=self.config.max_tokens,
+            response_format="json",
         )
 
         generation_result = self.runtime.generate(request)

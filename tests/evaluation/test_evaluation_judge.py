@@ -411,6 +411,7 @@ def test_evaluate_uses_configured_judge_runtime(
     assert request.model == judge_config.model
     assert request.temperature == judge_config.temperature
     assert request.max_tokens == judge_config.max_tokens
+    assert request.response_format == "json"
     assert "The generated response to evaluate." in request.prompt
 
 

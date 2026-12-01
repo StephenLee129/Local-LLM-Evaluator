@@ -1,13 +1,36 @@
 import argparse
 from pathlib import Path
 
+from benchmark.monitoring import ResourceMonitor
 from evaluation.comparison import ModelComparisonRunner
 from evaluation.dataset_loader import load_dataset
+from evaluation.models import JudgeConfig
 from evaluation.persistence import save_comparison_result
 from evaluation.runner import EvaluationRunner
-from execution.remote_runner import RemoteExecutionBackend
 from experiments.comparison_config_loader import load_comparison_config
 from runtimes.ollama import OllamaRuntime
+
+
+JUDGE_MODEL = "qwen2.5:3b"
+JUDGE_MAX_TOKENS = 700
+
+
+def format_mb_as_gb(value: float | None) -> str:
+    """Format a memory measurement in GB."""
+
+    if value is None:
+        return "N/A"
+
+    return f"{value / 1024:.2f} GB"
+
+
+def format_percent(value: float | None) -> str:
+    """Format a percentage measurement."""
+
+    if value is None:
+        return "N/A"
+
+    return f"{value:.1f}%"
 
 
 def print_comparison_summary(result) -> None:
@@ -24,20 +47,15 @@ def print_comparison_summary(result) -> None:
             if task.generation_result is not None
         ]
 
-        execution_results = [
-            task.execution_result
+        judged_tasks = [
+            task
             for task in evaluation.task_results
-            if task.execution_result is not None
+            if task.judge_result is not None
         ]
 
         generation_duration = sum(
             item.total_duration_seconds
             for item in generation_results
-        )
-
-        execution_duration = sum(
-            item.duration_seconds
-            for item in execution_results
         )
 
         average_generation_duration = (
@@ -46,30 +64,70 @@ def print_comparison_summary(result) -> None:
             else 0.0
         )
 
+        average_judge_score = (
+            sum(task.judge_result.overall_score for task in judged_tasks)
+            / len(judged_tasks)
+            if judged_tasks
+            else None
+        )
+
+        resource_statistics = model_result.resource_statistics
+
         metrics[model_result.model] = {
-            "Tasks passed": (
-                f"{evaluation.passed_tasks}/{evaluation.total_tasks}"
+            "Tasks judged": (
+                f"{len(judged_tasks)}/{evaluation.total_tasks}"
             ),
-            "Task accuracy": f"{evaluation.task_accuracy:.1%}",
-            "Test cases passed": (
-                f"{evaluation.passed_test_cases}/"
-                f"{evaluation.total_test_cases}"
-            ),
-            "Test-case accuracy": (
-                f"{evaluation.test_case_accuracy:.1%}"
+            "Average judge score": (
+                f"{average_judge_score:.2f}/5"
+                if average_judge_score is not None
+                else "N/A"
             ),
             "Generation time": f"{generation_duration:.2f}s",
             "Avg. generation/task": (
                 f"{average_generation_duration:.2f}s"
             ),
-            "Remote execution": f"{execution_duration:.2f}s",
             "Total evaluation": (
                 f"{evaluation.total_duration_seconds:.2f}s"
             ),
+            "GPU memory baseline": format_mb_as_gb(
+                resource_statistics.gpu_memory_baseline_mb
+                if resource_statistics else None
+            ),
+            "GPU memory peak": format_mb_as_gb(
+                resource_statistics.gpu_memory_peak_mb
+                if resource_statistics else None
+            ),
+            "GPU memory peak delta": format_mb_as_gb(
+                resource_statistics.gpu_memory_peak_delta_mb
+                if resource_statistics else None
+            ),
+            "GPU utilization avg.": format_percent(
+                resource_statistics.gpu_utilization_average_percent
+                if resource_statistics else None
+            ),
+            "System RAM baseline": format_mb_as_gb(
+                resource_statistics.system_ram_baseline_mb
+                if resource_statistics else None
+            ),
+            "System RAM peak": format_mb_as_gb(
+                resource_statistics.system_ram_peak_mb
+                if resource_statistics else None
+            ),
+            "System RAM peak delta": format_mb_as_gb(
+                resource_statistics.system_ram_peak_delta_mb
+                if resource_statistics else None
+            ),
+            "Resource samples": (
+                str(resource_statistics.sample_count)
+                if resource_statistics else "N/A"
+            ),
         }
 
-    model_names = list(metrics.keys())
+    if not metrics:
+        print("No model results available.")
+        return
 
+    model_names = list(metrics.keys())
     metric_names = list(next(iter(metrics.values())).keys())
 
     metric_width = max(
@@ -109,10 +167,27 @@ def print_comparison_summary(result) -> None:
 
         print(row)
 
+    print("\n--- Per-Task Judge Scores ---")
+
+    for model_result in result.model_results:
+        print(f"\n{model_result.model}")
+
+        for task in model_result.evaluation.task_results:
+            if task.judge_result is not None:
+                print(
+                    f"  {task.task_id}: "
+                    f"{task.judge_result.overall_score:.2f}/5"
+                )
+            elif task.judge_error:
+                print(f"  {task.task_id}: Judge error - {task.judge_error}")
+            else:
+                print(f"  {task.task_id}: Not judged")
+
     print("\n--- Comparison Details ---")
     print(f"Dataset: {result.dataset_name} v{result.dataset_version}")
     print(f"Temperature: {result.temperature}")
     print(f"Max tokens: {result.max_tokens}")
+    print(f"Judge model: {JUDGE_MODEL}")
     print(f"Models evaluated: {result.total_models}")
     print(f"Total comparison duration: {result.total_duration_seconds:.2f}s")
 
@@ -145,24 +220,33 @@ def main(argv: list[str] | None = None) -> None:
 
     print(f"Dataset: {dataset.metadata.name} v{dataset.metadata.version}")
     print(f"Tasks: {dataset.task_count}")
-    print(
-        f"Test cases: "
-        f"{sum(len(task.test_cases) for task in dataset.tasks)}"
-    )
     print(f"Models: {', '.join(config.models)}")
+    print(f"Judge: {JUDGE_MODEL}")
     print()
 
-    runtime = OllamaRuntime()
-    execution_backend = RemoteExecutionBackend()
+    generation_runtime = OllamaRuntime()
+    judge_runtime = OllamaRuntime()
 
-    evaluation_runner = EvaluationRunner(
-        runtime=runtime,
-        execution_backend=execution_backend,
-        temperature=config.temperature,
-        max_tokens=config.max_tokens,
+    judge_config = JudgeConfig(
+        model=JUDGE_MODEL,
+        runtime=judge_runtime.runtime_name,
+        temperature=0.0,
+        max_tokens=JUDGE_MAX_TOKENS,
     )
 
-    comparison_runner = ModelComparisonRunner(evaluation_runner)
+    evaluation_runner = EvaluationRunner(
+        runtime=generation_runtime,
+        execution_backend=None,
+        temperature=config.temperature,
+        max_tokens=config.max_tokens,
+        judge_runtime=judge_runtime,
+        judge_config=judge_config,
+    )
+
+    comparison_runner = ModelComparisonRunner(
+        evaluation_runner,
+        monitor_factory=ResourceMonitor,
+    )
 
     print("Starting model comparison...")
 
