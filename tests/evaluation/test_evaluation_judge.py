@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from unittest.mock import Mock
 
 from evaluation.judge import EvaluationJudge
 from evaluation.models import (
@@ -9,6 +10,8 @@ from evaluation.models import (
     RubricCriterion,
     TestCase,
 )
+from evaluation.results import JudgeResult
+from runtimes.base import GenerationResult, InferenceRuntime
 
 
 @pytest.fixture
@@ -373,3 +376,83 @@ def test_parse_response_rejects_extra_fields(
 
     with pytest.raises(ValueError, match="only 'criterion_scores'"):
         judge.parse_response(response, evaluation_task)
+
+
+def test_evaluate_uses_configured_judge_runtime(
+    judge_config,
+    evaluation_task,
+    valid_judge_response,
+):
+    runtime = Mock(spec=InferenceRuntime)
+    runtime.runtime_name = judge_config.runtime
+    runtime.generate.return_value = GenerationResult(
+        output=valid_judge_response,
+        total_duration_seconds=1.5,
+    )
+
+    judge = EvaluationJudge(
+        config=judge_config,
+        runtime=runtime,
+    )
+
+    result = judge.evaluate(
+        evaluation_task,
+        "The generated response to evaluate.",
+    )
+
+    assert isinstance(result, JudgeResult)
+    assert result.judge_model == judge_config.model
+    assert result.overall_score == pytest.approx(4.3)
+
+    runtime.generate.assert_called_once()
+
+    request = runtime.generate.call_args.args[0]
+
+    assert request.model == judge_config.model
+    assert request.temperature == judge_config.temperature
+    assert request.max_tokens == judge_config.max_tokens
+    assert "The generated response to evaluate." in request.prompt
+
+
+def test_evaluate_rejects_missing_runtime(
+    judge_config,
+    evaluation_task,
+):
+    judge = EvaluationJudge(config=judge_config)
+
+    with pytest.raises(RuntimeError, match="runtime must be provided"):
+        judge.evaluate(
+            evaluation_task,
+            "Generated response.",
+        )
+
+
+def test_init_rejects_runtime_mismatch(judge_config):
+    runtime = Mock(spec=InferenceRuntime)
+    runtime.runtime_name = "different-runtime"
+
+    with pytest.raises(ValueError, match="does not match"):
+        EvaluationJudge(
+            config=judge_config,
+            runtime=runtime,
+        )
+
+
+def test_evaluate_propagates_runtime_errors(
+    judge_config,
+    evaluation_task,
+):
+    runtime = Mock(spec=InferenceRuntime)
+    runtime.runtime_name = judge_config.runtime
+    runtime.generate.side_effect = RuntimeError("Runtime unavailable")
+
+    judge = EvaluationJudge(
+        config=judge_config,
+        runtime=runtime,
+    )
+
+    with pytest.raises(RuntimeError, match="Runtime unavailable"):
+        judge.evaluate(
+            evaluation_task,
+            "Generated response.",
+        )

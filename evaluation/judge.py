@@ -3,13 +3,53 @@ import math
 
 from evaluation.models import EvaluationTask, JudgeConfig
 from evaluation.results import CriterionScore, JudgeResult
+from runtimes.base import GenerationRequest, InferenceRuntime
 
 
 class EvaluationJudge:
     """Build prompts and process structured responses from an LLM judge."""
 
-    def __init__(self, config: JudgeConfig):
+    def __init__(
+        self,
+        config: JudgeConfig,
+        runtime: InferenceRuntime | None = None,
+    ):
         self.config = config
+        self.runtime = runtime
+
+        if runtime is not None and runtime.runtime_name != config.runtime:
+            raise ValueError(
+                f"Configured judge runtime '{config.runtime}' does not match "
+                f"provided runtime '{runtime.runtime_name}'."
+            )
+
+    def evaluate(
+        self,
+        task: EvaluationTask,
+        generated_response: str,
+    ) -> JudgeResult:
+        """Generate and parse an LLM-based evaluation."""
+
+        if self.runtime is None:
+            raise RuntimeError(
+                "An inference runtime must be provided to evaluate a task."
+            )
+
+        prompt = self.build_prompt(task, generated_response)
+
+        request = GenerationRequest(
+            model=self.config.model,
+            prompt=prompt,
+            temperature=self.config.temperature,
+            max_tokens=self.config.max_tokens,
+        )
+
+        generation_result = self.runtime.generate(request)
+
+        return self.parse_response(
+            generation_result.output,
+            task,
+        )
 
     def build_prompt(
         self,

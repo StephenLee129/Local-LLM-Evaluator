@@ -2,7 +2,14 @@ import json
 import time
 
 from evaluation.harness import build_test_harness
-from evaluation.models import EvaluationDataset, EvaluationTask
+from evaluation.judge import EvaluationJudge
+from evaluation.models import (
+    EvaluationConfig,
+    EvaluationDataset,
+    EvaluationTask,
+    GenerationConfig,
+    JudgeConfig,
+)
 from evaluation.results import (
     EvaluationResult,
     TaskEvaluationResult,
@@ -26,11 +33,32 @@ class EvaluationRunner:
         execution_backend: ExecutionBackend,
         temperature: float = 0.0,
         max_tokens: int | None = None,
+        judge_runtime: InferenceRuntime | None = None,
+        judge_config: JudgeConfig | None = None,
     ):
         self.runtime = runtime
         self.execution_backend = execution_backend
         self.temperature = temperature
         self.max_tokens = max_tokens
+
+        if judge_config is not None and judge_runtime is None:
+            raise ValueError(
+                "A judge runtime must be provided when judge_config is set."
+            )
+
+        if judge_runtime is not None and judge_config is None:
+            raise ValueError(
+                "A judge_config must be provided when judge_runtime is set."
+            )
+
+        self.judge = (
+            EvaluationJudge(
+                config=judge_config,
+                runtime=judge_runtime,
+            )
+            if judge_config is not None
+            else None
+        )
 
     def evaluate(
         self,
@@ -53,6 +81,15 @@ class EvaluationRunner:
             dataset_version=dataset.metadata.version,
             task_results=task_results,
             total_duration_seconds=total_duration,
+            config=EvaluationConfig(
+                generation=GenerationConfig(
+                    model=model,
+                    runtime=self.runtime.runtime_name,
+                    temperature=self.temperature,
+                    max_tokens=self.max_tokens,
+                ),
+                judge=self.judge.config if self.judge is not None else None,
+            ),
         )
 
     def _evaluate_task(
@@ -78,26 +115,46 @@ class EvaluationRunner:
             return TaskEvaluationResult(
                 task_id=task.task_id,
                 generated_code="",
+                generated_response="",
                 execution_result=None,
                 test_case_results=self._failed_test_cases(task, error),
                 generation_error=error,
             )
 
-        generated_code = self._clean_generated_code(
-            generation_result.output
-        )
+        generated_response = generation_result.output
 
-        if not generated_code.strip():
+        if not generated_response.strip():
+            if task.evaluation_strategy == "llm_judge":
+                error = "Model returned an empty generated response."
+
+                return TaskEvaluationResult(
+                    task_id=task.task_id,
+                    generated_response=generated_response,
+                    generation_result=generation_result,
+                    generation_error=error,
+                )
+
             error = "Model returned empty generated code."
 
             return TaskEvaluationResult(
                 task_id=task.task_id,
-                generated_code=generated_code,
+                generated_code="",
                 execution_result=None,
                 test_case_results=self._failed_test_cases(task, error),
                 generation_result=generation_result,
                 execution_error=error,
             )
+
+        if task.evaluation_strategy == "llm_judge":
+            return self._evaluate_judge_task(
+                task=task,
+                generated_response=generated_response,
+                generation_result=generation_result,
+            )
+
+        generated_code = self._clean_generated_code(
+            generated_response
+        )
 
         try:
             harness = build_test_harness(task, generated_code)
@@ -172,6 +229,43 @@ class EvaluationRunner:
                 execution_error=error,
             )
 
+    def _evaluate_judge_task(
+        self,
+        task: EvaluationTask,
+        generated_response: str,
+        generation_result: GenerationResult,
+    ) -> TaskEvaluationResult:
+        """Evaluate a generated response using the configured LLM judge."""
+
+        if self.judge is None:
+            return TaskEvaluationResult(
+                task_id=task.task_id,
+                generated_response=generated_response,
+                generation_result=generation_result,
+                judge_error="No judge configuration or runtime was provided.",
+            )
+
+        try:
+            judge_result = self.judge.evaluate(
+                task=task,
+                generated_response=generated_response,
+            )
+
+            return TaskEvaluationResult(
+                task_id=task.task_id,
+                generated_response=generated_response,
+                generation_result=generation_result,
+                judge_result=judge_result,
+            )
+
+        except Exception as exc:
+            return TaskEvaluationResult(
+                task_id=task.task_id,
+                generated_response=generated_response,
+                generation_result=generation_result,
+                judge_error=f"{type(exc).__name__}: {exc}",
+            )
+
     @staticmethod
     def _clean_generated_code(generated_code: str) -> str:
         """Remove Markdown code fences surrounding generated code."""
@@ -192,7 +286,18 @@ class EvaluationRunner:
 
     @staticmethod
     def _build_prompt(task: EvaluationTask) -> str:
-        """Build a generation prompt without revealing expected outputs."""
+        """Build a generation prompt appropriate for the evaluation strategy."""
+
+        if task.evaluation_strategy == "llm_judge":
+            return f"""You are an assistant completing the requested task.
+
+Task: {task.description}
+
+Instructions:
+{task.instructions}
+
+Provide a complete, clear response that addresses the task.
+"""
 
         return f"""You are an experienced Python programmer.
 
@@ -210,7 +315,6 @@ Requirements:
 - Do not include explanations or test cases.
 """
 
-    
     @staticmethod
     def _parse_test_results(
         stdout: str,
@@ -254,7 +358,6 @@ Requirements:
 
         return results
 
-
     @staticmethod
     def _failed_test_cases(
         task: EvaluationTask,
@@ -272,4 +375,3 @@ Requirements:
             )
             for test_case in task.test_cases
         ]
-    

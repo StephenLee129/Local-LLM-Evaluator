@@ -4,13 +4,24 @@ from evaluation.comparison import (
     ModelComparisonResult,
     ModelEvaluationResult,
 )
+from evaluation.models import (
+    EvaluationConfig,
+    GenerationConfig,
+    JudgeConfig,
+)
 from evaluation.persistence import (
     comparison_result_to_dict,
     generate_comparison_filename,
     save_comparison_result,
     serialize_comparison_result,
 )
-from evaluation.results import EvaluationResult
+from evaluation.results import (
+    CriterionScore,
+    EvaluationResult,
+    JudgeResult,
+    TaskEvaluationResult,
+)
+from runtimes.base import GenerationResult
 
 
 def create_comparison_result():
@@ -37,6 +48,88 @@ def create_comparison_result():
             ),
         ],
         total_duration_seconds=10.0,
+    )
+
+
+def create_judge_comparison_result():
+    generation_config = GenerationConfig(
+        model="qwen2.5-coder:7b",
+        runtime="ollama",
+        temperature=0.2,
+        max_tokens=500,
+    )
+
+    judge_config = JudgeConfig(
+        model="llama3.1:8b",
+        runtime="ollama",
+        temperature=0.0,
+        max_tokens=1000,
+    )
+
+    successful_task = TaskEvaluationResult(
+        task_id="explain-overfitting",
+        generated_response=(
+            "Overfitting occurs when a model learns training data "
+            "too closely and performs poorly on unseen data."
+        ),
+        generation_result=GenerationResult(
+            output="Overfitting occurs when a model learns training data.",
+            total_duration_seconds=1.5,
+            time_to_first_token_seconds=0.1,
+            prompt_tokens=50,
+            generated_tokens=20,
+        ),
+        judge_result=JudgeResult(
+            judge_model="llama3.1:8b",
+            criterion_scores=[
+                CriterionScore(
+                    criterion="Accuracy",
+                    score=5,
+                    explanation="The explanation is technically correct.",
+                ),
+                CriterionScore(
+                    criterion="Clarity",
+                    score=4,
+                    explanation="The explanation is easy to understand.",
+                ),
+            ],
+            overall_score=4.7,
+        ),
+    )
+
+    failed_task = TaskEvaluationResult(
+        task_id="explain-underfitting",
+        generated_response="Underfitting happens when a model is too simple.",
+        generation_result=GenerationResult(
+            output="Underfitting happens when a model is too simple.",
+            total_duration_seconds=1.0,
+        ),
+        judge_error="RuntimeError: Judge runtime unavailable",
+    )
+
+    evaluation = EvaluationResult(
+        dataset_name="Machine Learning Concepts",
+        dataset_version="1.0.0",
+        task_results=[successful_task, failed_task],
+        total_duration_seconds=8.5,
+        config=EvaluationConfig(
+            generation=generation_config,
+            judge=judge_config,
+        ),
+    )
+
+    return ModelComparisonResult(
+        dataset_name="Machine Learning Concepts",
+        dataset_version="1.0.0",
+        temperature=0.2,
+        max_tokens=500,
+        model_results=[
+            ModelEvaluationResult(
+                model="qwen2.5-coder:7b",
+                evaluation=evaluation,
+            ),
+        ],
+        total_duration_seconds=9.0,
     )
 
 
@@ -86,3 +179,62 @@ def test_save_comparison_result(tmp_path):
 
     assert data["dataset_name"] == "Python Basics"
     assert len(data["model_results"]) == 2
+
+
+def test_serialize_comparison_result_preserves_judge_results():
+    result = create_judge_comparison_result()
+
+    serialized = serialize_comparison_result(result)
+    data = json.loads(serialized)
+
+    evaluation = data["model_results"][0]["evaluation"]
+    task_results = evaluation["task_results"]
+
+    successful_task = task_results[0]
+    failed_task = task_results[1]
+
+    # Generated response and generation details.
+    assert "Overfitting occurs" in successful_task["generated_response"]
+    assert (
+        successful_task["generation_result"]["output"]
+        == "Overfitting occurs when a model learns training data."
+    )
+
+    # Judge result and individual rubric scores.
+    judge_result = successful_task["judge_result"]
+
+    assert judge_result["judge_model"] == "llama3.1:8b"
+    assert judge_result["overall_score"] == 4.7
+    assert judge_result["criterion_scores"] == [
+        {
+            "criterion": "Accuracy",
+            "score": 5,
+            "explanation": "The explanation is technically correct.",
+        },
+        {
+            "criterion": "Clarity",
+            "score": 4,
+            "explanation": "The explanation is easy to understand.",
+        },
+    ]
+
+    # Judge runtime failure.
+    assert failed_task["judge_result"] is None
+    assert failed_task["judge_error"] == (
+        "RuntimeError: Judge runtime unavailable"
+    )
+
+    # Both generation and judge configurations.
+    config = evaluation["config"]
+
+    assert config["generation"] == {
+        "model": "qwen2.5-coder:7b",
+        "runtime": "ollama",
+        "temperature": 0.2,
+        "max_tokens": 500,
+    }
+
+    assert config["judge"]["model"] == "llama3.1:8b"
+    assert config["judge"]["runtime"] == "ollama"
+    assert config["judge"]["temperature"] == 0.0
+    assert config["judge"]["max_tokens"] == 1000
