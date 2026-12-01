@@ -115,10 +115,22 @@ class TaskEvaluationResult:
     execution_error: str | None = None
     judge_result: JudgeResult | None = None
     judge_error: str | None = None
+    evaluation_strategy: str | None = None
 
     def __post_init__(self) -> None:
         if self.test_case_results is None:
             self.test_case_results = []
+
+        if self.evaluation_strategy not in {
+            None,
+            "deterministic",
+            "llm_judge",
+            "hybrid",
+        }:
+            raise ValueError(
+                f"Unsupported evaluation strategy "
+                f"'{self.evaluation_strategy}'."
+            )
 
     @property
     def passed_test_cases(self) -> int:
@@ -131,17 +143,8 @@ class TaskEvaluationResult:
         return len(self.test_case_results)
 
     @property
-    def success(self) -> bool:
-        """Return whether the task evaluation completed successfully."""
-
-        if self.generation_error is not None:
-            return False
-
-        if self.judge_result is not None:
-            return (
-                self.judge_error is None
-                and self.generation_result is not None
-            )
+    def deterministic_success(self) -> bool:
+        """Return whether deterministic execution and all tests passed."""
 
         return (
             self.execution_result is not None
@@ -151,6 +154,45 @@ class TaskEvaluationResult:
             and self.total_test_cases > 0
             and self.passed_test_cases == self.total_test_cases
         )
+
+    @property
+    def judge_success(self) -> bool:
+        """Return whether LLM judge evaluation completed successfully."""
+
+        return (
+            self.judge_result is not None
+            and self.judge_error is None
+            and self.generation_result is not None
+        )
+
+    @property
+    def success(self) -> bool:
+        """Return whether the task evaluation completed successfully."""
+
+        if self.generation_error is not None:
+            return False
+
+        # Preserve the original behavior for results created without
+        # an explicitly assigned evaluation strategy.
+        if self.evaluation_strategy is None:
+            if self.judge_result is not None:
+                return self.judge_success
+
+            return self.deterministic_success
+
+        if self.evaluation_strategy == "deterministic":
+            return self.deterministic_success
+
+        if self.evaluation_strategy == "llm_judge":
+            return self.judge_success
+
+        if self.evaluation_strategy == "hybrid":
+            return (
+                self.deterministic_success
+                and self.judge_success
+            )
+
+        return False
 
 
 @dataclass

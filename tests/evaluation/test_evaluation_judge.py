@@ -457,3 +457,76 @@ def test_evaluate_propagates_runtime_errors(
             evaluation_task,
             "Generated response.",
         )
+
+@pytest.fixture
+def hybrid_evaluation_task(evaluation_task):
+    return EvaluationTask(
+        task_id="hybrid-explanation",
+        description=evaluation_task.description,
+        instructions=evaluation_task.instructions,
+        evaluation_strategy="hybrid",
+        language="python",
+        entry_point="explain",
+        test_cases=[
+            TestCase(
+                input=["overfitting"],
+                expected_output="Overfitting explanation.",
+            )
+        ],
+        rubric=evaluation_task.rubric,
+    )
+
+
+def test_build_prompt_accepts_hybrid_tasks(
+    judge,
+    hybrid_evaluation_task,
+):
+    prompt = judge.build_prompt(
+        hybrid_evaluation_task,
+        "def explain(topic): return 'Overfitting explanation.'",
+    )
+
+    assert hybrid_evaluation_task.description in prompt
+    assert hybrid_evaluation_task.instructions in prompt
+    assert "Accuracy" in prompt
+    assert "Generated response:" in prompt
+
+
+def test_parse_response_accepts_hybrid_tasks(
+    judge,
+    hybrid_evaluation_task,
+    valid_judge_response,
+):
+    result = judge.parse_response(
+        valid_judge_response,
+        hybrid_evaluation_task,
+    )
+
+    assert isinstance(result, JudgeResult)
+    assert result.judge_model == "llama3.1:8b"
+    assert len(result.criterion_scores) == 3
+    assert result.overall_score == pytest.approx(4.3)
+
+
+def test_parse_response_rejects_deterministic_tasks(
+    judge,
+):
+    task = EvaluationTask(
+        task_id="addition",
+        description="Add two numbers.",
+        instructions="Return the sum.",
+        evaluation_strategy="deterministic",
+        entry_point="add",
+        test_cases=[
+            TestCase(
+                input=[1, 2],
+                expected_output=3,
+            )
+        ],
+    )
+
+    with pytest.raises(ValueError, match="llm_judge or hybrid"):
+        judge.parse_response(
+            '{"criterion_scores": []}',
+            task,
+        )

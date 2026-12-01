@@ -719,3 +719,296 @@ def test_handles_missing_judge_configuration(
 
     runtime.generate.assert_called_once()
     execution_backend.execute.assert_not_called()
+
+@pytest.fixture
+def hybrid_task(task):
+    return EvaluationTask(
+        task_id="hybrid-addition",
+        description="Implement and explain an addition function.",
+        instructions="Implement add(a, b) and explain the implementation.",
+        evaluation_strategy="hybrid",
+        language="python",
+        entry_point="add",
+        test_cases=task.test_cases,
+        rubric=[
+            RubricCriterion(
+                criterion="Correctness",
+                description="The implementation is correct.",
+                weight=0.6,
+            ),
+            RubricCriterion(
+                criterion="Explanation",
+                description="The explanation is clear and accurate.",
+                weight=0.4,
+            ),
+        ],
+    )
+
+@pytest.fixture
+def hybrid_response():
+    return """Here is the implementation.
+
+```python
+def add(a, b):
+    return a + b
+```
+The function accepts two arguments and returns their sum using Python's addition operator.
+"""
+
+@pytest.fixture
+def hybrid_dataset(hybrid_task):
+    return EvaluationDataset(
+        metadata=DatasetMetadata(
+            name="Hybrid Dataset",
+            description="Dataset for hybrid evaluation.",
+            version="1.0.0",
+        ),
+        tasks=[hybrid_task],
+    )
+
+
+@pytest.fixture
+def hybrid_runner(
+    runtime,
+    execution_backend,
+    judge_runtime,
+    judge_config,
+):
+    judge_runtime.generate.return_value = GenerationResult(
+        output=json.dumps(
+            {
+                "criterion_scores": [
+                    {
+                        "criterion": "Correctness",
+                        "score": 5,
+                        "explanation": (
+                            "The implementation is correct."
+                        ),
+                    },
+                    {
+                        "criterion": "Explanation",
+                        "score": 4,
+                        "explanation": (
+                            "The explanation is clear and accurate."
+                        ),
+                    },
+                ]
+            }
+        ),
+        total_duration_seconds=2.0,
+    )
+
+    return EvaluationRunner(
+        runtime=runtime,
+        execution_backend=execution_backend,
+        judge_runtime=judge_runtime,
+        judge_config=judge_config,
+    )
+
+def test_evaluates_hybrid_task_successfully(
+    hybrid_runner,
+    hybrid_dataset,
+    hybrid_response,
+    runtime,
+    execution_backend,
+    judge_runtime,
+    judge_config,
+):
+    runtime.generate.return_value = GenerationResult(
+        output=hybrid_response,
+        total_duration_seconds=1.2,
+    )
+
+    result = hybrid_runner.evaluate(
+        hybrid_dataset,
+        model="generation-model",
+    )
+
+    task_result = result.task_results[0]
+
+    assert result.total_tasks == 1
+    assert result.passed_tasks == 1
+
+    assert task_result.task_id == "hybrid-addition"
+    assert task_result.evaluation_strategy == "hybrid"
+
+    assert task_result.generated_response == hybrid_response
+    assert task_result.generated_code == (
+        "def add(a, b):\n    return a + b"
+    )
+
+    assert task_result.generation_result is runtime.generate.return_value
+
+    assert task_result.execution_result is execution_backend.execute.return_value
+    assert task_result.execution_error is None
+    assert task_result.total_test_cases == 2
+    assert task_result.passed_test_cases == 2
+
+    assert task_result.judge_result is not None
+    assert task_result.judge_result.judge_model == judge_config.model
+    assert task_result.judge_result.overall_score == pytest.approx(4.6)
+    assert task_result.judge_error is None
+
+    assert task_result.success is True
+
+    runtime.generate.assert_called_once()
+    execution_backend.execute.assert_called_once()
+    judge_runtime.generate.assert_called_once()
+
+    generation_request = runtime.generate.call_args.args[0]
+    judge_request = judge_runtime.generate.call_args.args[0]
+
+    assert "exactly one Python code block" in generation_request.prompt
+    assert hybrid_response in judge_request.prompt
+
+def test_hybrid_task_preserves_execution_results_when_judge_fails(
+    hybrid_runner,
+    hybrid_dataset,
+    hybrid_response,
+    runtime,
+    execution_backend,
+    judge_runtime,
+):
+    runtime.generate.return_value = GenerationResult(
+        output=hybrid_response,
+        total_duration_seconds=1.2,
+    )
+
+    judge_runtime.generate.side_effect = RuntimeError(
+        "Judge runtime unavailable"
+    )
+
+    result = hybrid_runner.evaluate(
+        hybrid_dataset,
+        model="generation-model",
+    )
+
+    task_result = result.task_results[0]
+
+    assert task_result.execution_result is not None
+    assert task_result.execution_error is None
+    assert task_result.total_test_cases == 2
+    assert task_result.passed_test_cases == 2
+
+    assert task_result.judge_result is None
+    assert task_result.judge_error == (
+        "RuntimeError: Judge runtime unavailable"
+    )
+
+    assert task_result.success is False
+
+    execution_backend.execute.assert_called_once()
+    judge_runtime.generate.assert_called_once()
+
+def test_hybrid_task_preserves_judge_results_when_execution_fails(
+    hybrid_runner,
+    hybrid_dataset,
+    hybrid_response,
+    runtime,
+    execution_backend,
+    judge_runtime,
+):
+    runtime.generate.return_value = GenerationResult(
+        output=hybrid_response,
+        total_duration_seconds=1.2,
+    )
+
+    execution_backend.execute.side_effect = RuntimeError(
+        "Worker unavailable"
+    )
+
+    result = hybrid_runner.evaluate(
+        hybrid_dataset,
+        model="generation-model",
+    )
+
+    task_result = result.task_results[0]
+
+    assert task_result.execution_result is None
+    assert task_result.execution_error == (
+        "RuntimeError: Worker unavailable"
+    )
+    assert task_result.passed_test_cases == 0
+
+    assert task_result.judge_result is not None
+    assert task_result.judge_result.overall_score == pytest.approx(4.6)
+    assert task_result.judge_error is None
+
+    assert task_result.success is False
+
+    execution_backend.execute.assert_called_once()
+    judge_runtime.generate.assert_called_once()
+
+def test_hybrid_task_reports_missing_python_code_block(
+    hybrid_runner,
+    hybrid_dataset,
+    runtime,
+    execution_backend,
+    judge_runtime,
+):
+    runtime.generate.return_value = GenerationResult(
+        output="Here is an addition function. It adds two numbers.",
+        total_duration_seconds=1.2,
+    )
+
+    result = hybrid_runner.evaluate(
+        hybrid_dataset,
+        model="generation-model",
+    )
+
+    task_result = result.task_results[0]
+
+    assert task_result.generated_code == ""
+    assert task_result.execution_result is None
+
+    assert task_result.execution_error == (
+        "Expected exactly one Python code block in the generated "
+        "response, found 0."
+    )
+
+    assert task_result.total_test_cases == 2
+    assert task_result.passed_test_cases == 0
+
+    assert task_result.judge_result is not None
+    assert task_result.judge_error is None
+
+    assert task_result.success is False
+
+    execution_backend.execute.assert_not_called()
+    judge_runtime.generate.assert_called_once()
+
+def test_extract_python_code_rejects_multiple_code_blocks():
+    generated_response = (
+        "Here is the implementation.\n\n"
+        "```python\n"
+        "def add(a, b):\n"
+        "    return a + b\n"
+        "```\n\n"
+        "Here is another implementation.\n\n"
+        "```python\n"
+        "def add(a, b):\n"
+        "    return sum([a, b])\n"
+        "```\n"
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        EvaluationRunner._extract_python_code(generated_response)
+
+    assert str(exc_info.value) == (
+        "Expected exactly one Python code block in the generated "
+        "response, found 2."
+    )
+
+def test_extract_python_code_rejects_empty_code_block():
+    generated_response = (
+        "Here is the implementation.\n\n"
+        "```python\n"
+        "```\n"
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        EvaluationRunner._extract_python_code(generated_response)
+
+    assert str(exc_info.value) == (
+        "The generated Python code block is empty."
+    )

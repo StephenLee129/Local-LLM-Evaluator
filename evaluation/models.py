@@ -210,7 +210,7 @@ class RubricCriterion:
 
 @dataclass
 class EvaluationTask:
-    """A task evaluated using deterministic tests or an LLM judge."""
+    """A task evaluated using deterministic tests, an LLM judge, or both."""
 
     task_id: str
     description: str
@@ -232,17 +232,26 @@ class EvaluationTask:
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{field_name} must be a non-empty string.")
 
-        if self.evaluation_strategy not in {"deterministic", "llm_judge"}:
+        supported_strategies = {
+            "deterministic",
+            "llm_judge",
+            "hybrid",
+        }
+
+        if self.evaluation_strategy not in supported_strategies:
             raise ValueError(
                 f"Unsupported evaluation strategy "
                 f"'{self.evaluation_strategy}'. "
-                "Supported strategies are 'deterministic' and 'llm_judge'."
+                "Supported strategies are 'deterministic', "
+                "'llm_judge', and 'hybrid'."
             )
 
         if self.language is not None and (
             not isinstance(self.language, str) or not self.language.strip()
         ):
-            raise ValueError("language must be a non-empty string when provided.")
+            raise ValueError(
+                "language must be a non-empty string when provided."
+            )
 
         if not isinstance(self.test_cases, list):
             raise TypeError("test_cases must be a list.")
@@ -262,11 +271,13 @@ class EvaluationTask:
 
         if self.evaluation_strategy == "deterministic":
             self._validate_deterministic_task()
-        else:
+        elif self.evaluation_strategy == "llm_judge":
             self._validate_judge_task()
+        else:
+            self._validate_hybrid_task()
 
-    def _validate_deterministic_task(self) -> None:
-        """Validate fields required for deterministic code evaluation."""
+    def _validate_python_implementation(self) -> None:
+        """Validate fields required for deterministic Python execution."""
 
         if self.language != "python":
             raise ValueError(
@@ -277,13 +288,18 @@ class EvaluationTask:
         if not isinstance(self.entry_point, str) or not self.entry_point.strip():
             raise ValueError(
                 "entry_point must be a non-empty string "
-                "for deterministic tasks."
+                "for implementation tasks."
             )
 
         if not self.test_cases:
             raise ValueError(
-                "Deterministic tasks must have at least one test case."
+                "Implementation tasks must have at least one test case."
             )
+
+    def _validate_deterministic_task(self) -> None:
+        """Validate fields required for deterministic code evaluation."""
+
+        self._validate_python_implementation()
 
         if self.rubric:
             raise ValueError(
@@ -307,6 +323,23 @@ class EvaluationTask:
             raise ValueError(
                 "LLM judge tasks cannot define deterministic test cases."
             )
+
+        self._validate_rubric()
+
+    def _validate_hybrid_task(self) -> None:
+        """Validate fields required for deterministic and judge evaluation."""
+
+        self._validate_python_implementation()
+
+        if not self.rubric:
+            raise ValueError(
+                "Hybrid tasks must have at least one rubric criterion."
+            )
+
+        self._validate_rubric()
+
+    def _validate_rubric(self) -> None:
+        """Validate rubric criteria and their weights."""
 
         criterion_names = [
             criterion.criterion for criterion in self.rubric

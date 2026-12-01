@@ -329,6 +329,135 @@ class TestLLMJudgeTask:
             )
 
 
+class TestHybridTask:
+    @pytest.fixture
+    def rubric(self):
+        return [
+            RubricCriterion(
+                criterion="correctness",
+                description="The implementation is correct.",
+                weight=0.7,
+            ),
+            RubricCriterion(
+                criterion="clarity",
+                description="The explanation is clear.",
+                weight=0.3,
+            ),
+        ]
+
+    @pytest.fixture
+    def test_cases(self):
+        return [
+            EvaluationTestCase(
+                input=[2, 3],
+                expected_output=5,
+            ),
+            EvaluationTestCase(
+                input=[-1, 1],
+                expected_output=0,
+            ),
+        ]
+
+    def test_accepts_valid_hybrid_task(self, rubric, test_cases):
+        task = EvaluationTask(
+            task_id="addition",
+            description="Implement an addition function.",
+            instructions="Implement add(a, b) and explain the implementation.",
+            evaluation_strategy="hybrid",
+            language="python",
+            entry_point="add",
+            test_cases=test_cases,
+            rubric=rubric,
+        )
+
+        assert task.evaluation_strategy == "hybrid"
+        assert task.language == "python"
+        assert task.entry_point == "add"
+        assert task.test_cases == test_cases
+        assert task.rubric == rubric
+
+    def test_rejects_missing_entry_point(self, rubric, test_cases):
+        with pytest.raises(ValueError, match="entry_point"):
+            EvaluationTask(
+                task_id="addition",
+                description="Implement an addition function.",
+                instructions="Implement add(a, b).",
+                evaluation_strategy="hybrid",
+                test_cases=test_cases,
+                rubric=rubric,
+            )
+
+    def test_rejects_missing_test_cases(self, rubric):
+        with pytest.raises(ValueError, match="at least one test case"):
+            EvaluationTask(
+                task_id="addition",
+                description="Implement an addition function.",
+                instructions="Implement add(a, b).",
+                evaluation_strategy="hybrid",
+                entry_point="add",
+                test_cases=[],
+                rubric=rubric,
+            )
+
+    def test_rejects_missing_rubric(self, test_cases):
+        with pytest.raises(ValueError, match="at least one rubric"):
+            EvaluationTask(
+                task_id="addition",
+                description="Implement an addition function.",
+                instructions="Implement add(a, b).",
+                evaluation_strategy="hybrid",
+                entry_point="add",
+                test_cases=test_cases,
+            )
+
+    def test_rejects_unsupported_language(self, rubric, test_cases):
+        with pytest.raises(ValueError, match="Unsupported language"):
+            EvaluationTask(
+                task_id="addition",
+                description="Implement an addition function.",
+                instructions="Implement add(a, b).",
+                evaluation_strategy="hybrid",
+                language="javascript",
+                entry_point="add",
+                test_cases=test_cases,
+                rubric=rubric,
+            )
+
+    def test_rejects_rubric_weights_not_summing_to_one(self, test_cases):
+        rubric = [
+            RubricCriterion("correctness", "Correctness.", 0.5),
+            RubricCriterion("clarity", "Clarity.", 0.3),
+        ]
+
+        with pytest.raises(ValueError, match="must sum to 1.0"):
+            EvaluationTask(
+                task_id="addition",
+                description="Implement an addition function.",
+                instructions="Implement add(a, b).",
+                evaluation_strategy="hybrid",
+                entry_point="add",
+                test_cases=test_cases,
+                rubric=rubric,
+            )
+
+    def test_rejects_duplicate_criterion_names(self, test_cases):
+        rubric = [
+            RubricCriterion("correctness", "First criterion.", 0.5),
+            RubricCriterion("correctness", "Second criterion.", 0.5),
+        ]
+
+        with pytest.raises(ValueError, match="must be unique"):
+            EvaluationTask(
+                task_id="addition",
+                description="Implement an addition function.",
+                instructions="Implement add(a, b).",
+                evaluation_strategy="hybrid",
+                entry_point="add",
+                test_cases=test_cases,
+                rubric=rubric,
+            )
+
+
 class TestDatasetMetadata:
 
     def test_accepts_valid_metadata(self):

@@ -505,3 +505,152 @@ def test_judge_result_rejects_non_numeric_overall_scores(score):
             overall_score=score,
         )
 
+
+# Hybrid TaskEvaluationResult tests
+
+
+@pytest.fixture
+def successful_judge_result():
+    return JudgeResult(
+        judge_model="qwen2.5:3b",
+        criterion_scores=[
+            CriterionScore(
+                criterion="correctness",
+                score=5,
+                explanation="The implementation is correct.",
+            ),
+        ],
+        overall_score=5.0,
+    )
+
+
+@pytest.fixture
+def successful_generation_result():
+    from runtimes.base import GenerationResult
+
+    return GenerationResult(
+        output="Generated response.",
+        total_duration_seconds=1.0,
+    )
+
+
+def test_hybrid_task_succeeds_when_both_evaluations_pass(
+    successful_execution_result,
+    successful_test_case_result,
+    successful_judge_result,
+    successful_generation_result,
+):
+    result = TaskEvaluationResult(
+        task_id="addition",
+        evaluation_strategy="hybrid",
+        execution_result=successful_execution_result,
+        test_case_results=[successful_test_case_result],
+        judge_result=successful_judge_result,
+        generation_result=successful_generation_result,
+    )
+
+    assert result.deterministic_success is True
+    assert result.judge_success is True
+    assert result.success is True
+
+
+def test_hybrid_task_fails_when_deterministic_tests_fail(
+    successful_execution_result,
+    failed_test_case_result,
+    successful_judge_result,
+    successful_generation_result,
+):
+    result = TaskEvaluationResult(
+        task_id="addition",
+        evaluation_strategy="hybrid",
+        execution_result=successful_execution_result,
+        test_case_results=[failed_test_case_result],
+        judge_result=successful_judge_result,
+        generation_result=successful_generation_result,
+    )
+
+    assert result.deterministic_success is False
+    assert result.judge_success is True
+    assert result.success is False
+
+
+def test_hybrid_task_fails_when_judge_result_is_missing(
+    successful_execution_result,
+    successful_test_case_result,
+    successful_generation_result,
+):
+    result = TaskEvaluationResult(
+        task_id="addition",
+        evaluation_strategy="hybrid",
+        execution_result=successful_execution_result,
+        test_case_results=[successful_test_case_result],
+        generation_result=successful_generation_result,
+    )
+
+    assert result.deterministic_success is True
+    assert result.judge_success is False
+    assert result.success is False
+
+
+def test_hybrid_task_fails_when_judge_returns_an_error(
+    successful_execution_result,
+    successful_test_case_result,
+    successful_generation_result,
+):
+    result = TaskEvaluationResult(
+        task_id="addition",
+        evaluation_strategy="hybrid",
+        execution_result=successful_execution_result,
+        test_case_results=[successful_test_case_result],
+        generation_result=successful_generation_result,
+        judge_error="Judge response could not be parsed.",
+    )
+
+    assert result.deterministic_success is True
+    assert result.judge_success is False
+    assert result.success is False
+
+
+def test_hybrid_task_fails_when_execution_is_missing(
+    successful_test_case_result,
+    successful_judge_result,
+    successful_generation_result,
+):
+    result = TaskEvaluationResult(
+        task_id="addition",
+        evaluation_strategy="hybrid",
+        test_case_results=[successful_test_case_result],
+        judge_result=successful_judge_result,
+        generation_result=successful_generation_result,
+    )
+
+    assert result.deterministic_success is False
+    assert result.judge_success is True
+    assert result.success is False
+
+
+def test_hybrid_task_rejects_generation_error(
+    successful_execution_result,
+    successful_test_case_result,
+    successful_judge_result,
+    successful_generation_result,
+):
+    result = TaskEvaluationResult(
+        task_id="addition",
+        evaluation_strategy="hybrid",
+        execution_result=successful_execution_result,
+        test_case_results=[successful_test_case_result],
+        judge_result=successful_judge_result,
+        generation_result=successful_generation_result,
+        generation_error="Generation failed.",
+    )
+
+    assert result.success is False
+
+
+def test_task_result_rejects_unsupported_evaluation_strategy():
+    with pytest.raises(ValueError, match="Unsupported evaluation strategy"):
+        TaskEvaluationResult(
+            task_id="addition",
+            evaluation_strategy="unknown",
+        )

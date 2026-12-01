@@ -23,6 +23,15 @@ class EvaluationJudge:
                 f"provided runtime '{runtime.runtime_name}'."
             )
 
+    def _validate_task_strategy(self, task: EvaluationTask) -> None:
+        """Ensure the task supports LLM judge evaluation."""
+
+        if task.evaluation_strategy not in {"llm_judge", "hybrid"}:
+            raise ValueError(
+                "EvaluationJudge only supports tasks using the "
+                "llm_judge or hybrid evaluation strategies."
+            )
+
     def evaluate(
         self,
         task: EvaluationTask,
@@ -59,10 +68,7 @@ class EvaluationJudge:
     ) -> str:
         """Build the prompt used to evaluate a generated response."""
 
-        if task.evaluation_strategy != "llm_judge":
-            raise ValueError(
-                "EvaluationJudge only supports tasks using the llm_judge strategy."
-            )
+        self._validate_task_strategy(task)
 
         if not isinstance(generated_response, str) or not generated_response.strip():
             raise ValueError("Generated response must be a non-empty string.")
@@ -128,10 +134,7 @@ Do not include Markdown code fences or additional text.
     ) -> JudgeResult:
         """Parse and validate a judge model's JSON response."""
 
-        if task.evaluation_strategy != "llm_judge":
-            raise ValueError(
-                "EvaluationJudge only supports tasks using the llm_judge strategy."
-            )
+        self._validate_task_strategy(task)
 
         if not isinstance(output, str) or not output.strip():
             raise ValueError("Judge response must be a non-empty string.")

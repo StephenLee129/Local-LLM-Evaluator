@@ -1,4 +1,5 @@
 import json
+import re
 import time
 
 from evaluation.harness import build_test_harness
@@ -16,7 +17,7 @@ from evaluation.results import (
     TestCaseResult,
 )
 from execution.base import ExecutionBackend
-from execution.models import ExecutionRequest
+from execution.models import ExecutionRequest, ExecutionResult
 from runtimes.base import (
     GenerationRequest,
     GenerationResult,
@@ -119,30 +120,41 @@ class EvaluationRunner:
                 execution_result=None,
                 test_case_results=self._failed_test_cases(task, error),
                 generation_error=error,
+                evaluation_strategy=task.evaluation_strategy,
             )
 
         generated_response = generation_result.output
 
         if not generated_response.strip():
-            if task.evaluation_strategy == "llm_judge":
-                error = "Model returned an empty generated response."
+            error = "Model returned an empty generated response."
 
+            if task.evaluation_strategy == "llm_judge":
                 return TaskEvaluationResult(
                     task_id=task.task_id,
                     generated_response=generated_response,
                     generation_result=generation_result,
                     generation_error=error,
+                    evaluation_strategy=task.evaluation_strategy,
                 )
-
-            error = "Model returned empty generated code."
 
             return TaskEvaluationResult(
                 task_id=task.task_id,
                 generated_code="",
+                generated_response=(
+                    generated_response
+                    if task.evaluation_strategy == "hybrid"
+                    else ""
+                ),
                 execution_result=None,
                 test_case_results=self._failed_test_cases(task, error),
                 generation_result=generation_result,
-                execution_error=error,
+                generation_error=(
+                    error if task.evaluation_strategy == "hybrid" else None
+                ),
+                execution_error=(
+                    error if task.evaluation_strategy == "deterministic" else None
+                ),
+                evaluation_strategy=task.evaluation_strategy,
             )
 
         if task.evaluation_strategy == "llm_judge":
@@ -152,9 +164,132 @@ class EvaluationRunner:
                 generation_result=generation_result,
             )
 
-        generated_code = self._clean_generated_code(
-            generated_response
+        if task.evaluation_strategy == "hybrid":
+            return self._evaluate_hybrid_task(
+                task=task,
+                generated_response=generated_response,
+                generation_result=generation_result,
+            )
+
+        generated_code = self._clean_generated_code(generated_response)
+
+        execution_result, test_case_results, execution_error = (
+            self._execute_generated_code(
+                task=task,
+                generated_code=generated_code,
+            )
         )
+
+        return TaskEvaluationResult(
+            task_id=task.task_id,
+            generated_code=generated_code,
+            execution_result=execution_result,
+            test_case_results=test_case_results,
+            generation_result=generation_result,
+            execution_error=execution_error,
+            evaluation_strategy=task.evaluation_strategy,
+        )
+
+    def _evaluate_hybrid_task(
+        self,
+        task: EvaluationTask,
+        generated_response: str,
+        generation_result: GenerationResult,
+    ) -> TaskEvaluationResult:
+        """Run deterministic tests and LLM judging independently."""
+
+        try:
+            generated_code = self._extract_python_code(generated_response)
+
+            (
+                execution_result,
+                test_case_results,
+                execution_error,
+            ) = self._execute_generated_code(
+                task=task,
+                generated_code=generated_code,
+            )
+
+        except ValueError as exc:
+            generated_code = ""
+            execution_result = None
+            execution_error = str(exc)
+            test_case_results = self._failed_test_cases(
+                task,
+                execution_error,
+            )
+
+        judge_result, judge_error = self._run_judge(
+            task=task,
+            generated_response=generated_response,
+        )
+
+        return TaskEvaluationResult(
+            task_id=task.task_id,
+            generated_code=generated_code,
+            generated_response=generated_response,
+            execution_result=execution_result,
+            test_case_results=test_case_results,
+            generation_result=generation_result,
+            execution_error=execution_error,
+            judge_result=judge_result,
+            judge_error=judge_error,
+            evaluation_strategy=task.evaluation_strategy,
+        )
+
+    def _evaluate_judge_task(
+        self,
+        task: EvaluationTask,
+        generated_response: str,
+        generation_result: GenerationResult,
+    ) -> TaskEvaluationResult:
+        """Evaluate a generated response using the configured LLM judge."""
+
+        judge_result, judge_error = self._run_judge(
+            task=task,
+            generated_response=generated_response,
+        )
+
+        return TaskEvaluationResult(
+            task_id=task.task_id,
+            generated_response=generated_response,
+            generation_result=generation_result,
+            judge_result=judge_result,
+            judge_error=judge_error,
+            evaluation_strategy=task.evaluation_strategy,
+        )
+
+    def _run_judge(
+        self,
+        task: EvaluationTask,
+        generated_response: str,
+    ):
+        """Run the configured judge and return its result or error."""
+
+        if self.judge is None:
+            return None, "No judge configuration or runtime was provided."
+
+        try:
+            judge_result = self.judge.evaluate(
+                task=task,
+                generated_response=generated_response,
+            )
+
+            return judge_result, None
+
+        except Exception as exc:
+            return None, f"{type(exc).__name__}: {exc}"
+
+    def _execute_generated_code(
+        self,
+        task: EvaluationTask,
+        generated_code: str,
+    ) -> tuple[
+        ExecutionResult | None,
+        list[TestCaseResult],
+        str | None,
+    ]:
+        """Execute generated code and collect deterministic test results."""
 
         try:
             harness = build_test_harness(task, generated_code)
@@ -166,25 +301,19 @@ class EvaluationRunner:
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
 
-            return TaskEvaluationResult(
-                task_id=task.task_id,
-                generated_code=generated_code,
-                execution_result=None,
-                test_case_results=self._failed_test_cases(task, error),
-                generation_result=generation_result,
-                execution_error=error,
+            return (
+                None,
+                self._failed_test_cases(task, error),
+                error,
             )
 
         if execution_result.timed_out:
             error = "Execution timed out."
 
-            return TaskEvaluationResult(
-                task_id=task.task_id,
-                generated_code=generated_code,
-                execution_result=execution_result,
-                test_case_results=self._failed_test_cases(task, error),
-                generation_result=generation_result,
-                execution_error=error,
+            return (
+                execution_result,
+                self._failed_test_cases(task, error),
+                error,
             )
 
         if execution_result.exit_code != 0:
@@ -194,13 +323,10 @@ class EvaluationRunner:
                 or f"Execution exited with code {execution_result.exit_code}."
             )
 
-            return TaskEvaluationResult(
-                task_id=task.task_id,
-                generated_code=generated_code,
-                execution_result=execution_result,
-                test_case_results=self._failed_test_cases(task, error),
-                generation_result=generation_result,
-                execution_error=error,
+            return (
+                execution_result,
+                self._failed_test_cases(task, error),
+                error,
             )
 
         try:
@@ -209,61 +335,15 @@ class EvaluationRunner:
                 task,
             )
 
-            return TaskEvaluationResult(
-                task_id=task.task_id,
-                generated_code=generated_code,
-                execution_result=execution_result,
-                test_case_results=test_case_results,
-                generation_result=generation_result,
-            )
+            return execution_result, test_case_results, None
 
         except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
             error = f"Invalid test harness output: {exc}"
 
-            return TaskEvaluationResult(
-                task_id=task.task_id,
-                generated_code=generated_code,
-                execution_result=execution_result,
-                test_case_results=self._failed_test_cases(task, error),
-                generation_result=generation_result,
-                execution_error=error,
-            )
-
-    def _evaluate_judge_task(
-        self,
-        task: EvaluationTask,
-        generated_response: str,
-        generation_result: GenerationResult,
-    ) -> TaskEvaluationResult:
-        """Evaluate a generated response using the configured LLM judge."""
-
-        if self.judge is None:
-            return TaskEvaluationResult(
-                task_id=task.task_id,
-                generated_response=generated_response,
-                generation_result=generation_result,
-                judge_error="No judge configuration or runtime was provided.",
-            )
-
-        try:
-            judge_result = self.judge.evaluate(
-                task=task,
-                generated_response=generated_response,
-            )
-
-            return TaskEvaluationResult(
-                task_id=task.task_id,
-                generated_response=generated_response,
-                generation_result=generation_result,
-                judge_result=judge_result,
-            )
-
-        except Exception as exc:
-            return TaskEvaluationResult(
-                task_id=task.task_id,
-                generated_response=generated_response,
-                generation_result=generation_result,
-                judge_error=f"{type(exc).__name__}: {exc}",
+            return (
+                execution_result,
+                self._failed_test_cases(task, error),
+                error,
             )
 
     @staticmethod
@@ -285,6 +365,29 @@ class EvaluationRunner:
         return generated_code.strip()
 
     @staticmethod
+    def _extract_python_code(generated_response: str) -> str:
+        """Extract exactly one explicitly marked Python code block."""
+
+        code_blocks = re.findall(
+            r"```python[ \t]*\r?\n(.*?)```",
+            generated_response,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+
+        if len(code_blocks) != 1:
+            raise ValueError(
+                "Expected exactly one Python code block in the generated "
+                f"response, found {len(code_blocks)}."
+            )
+
+        generated_code = code_blocks[0].strip()
+
+        if not generated_code:
+            raise ValueError("The generated Python code block is empty.")
+
+        return generated_code
+
+    @staticmethod
     def _build_prompt(task: EvaluationTask) -> str:
         """Build a generation prompt appropriate for the evaluation strategy."""
 
@@ -297,6 +400,26 @@ Instructions:
 {task.instructions}
 
 Provide a complete, clear response that addresses the task.
+"""
+
+        if task.evaluation_strategy == "hybrid":
+            return f"""You are an experienced Python programmer.
+
+Complete the requested task with a working Python implementation and a
+clear explanation.
+
+Task: {task.description}
+
+Instructions:
+{task.instructions}
+
+Requirements:
+- Implement the function named `{task.entry_point}`.
+- Include exactly one Python code block, marked with ```python.
+- Put the complete implementation inside that code block.
+- Do not put any implementation code outside the Python code block.
+- After the code block, explain your implementation and important decisions.
+- Do not include test cases or expected outputs.
 """
 
         return f"""You are an experienced Python programmer.
