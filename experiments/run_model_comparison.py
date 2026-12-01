@@ -1,3 +1,4 @@
+import argparse
 from pathlib import Path
 
 from evaluation.comparison import ModelComparisonRunner
@@ -5,23 +6,8 @@ from evaluation.dataset_loader import load_dataset
 from evaluation.persistence import save_comparison_result
 from evaluation.runner import EvaluationRunner
 from execution.remote_runner import RemoteExecutionBackend
+from experiments.comparison_config_loader import load_comparison_config
 from runtimes.ollama import OllamaRuntime
-
-
-MODELS = [
-    "qwen2.5-coder:7b",
-    "qwen2.5-coder:3b",
-]
-
-TEMPERATURE = 0.0
-MAX_TOKENS = 300
-
-DATASET_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "evaluation"
-    / "datasets"
-    / "python-intermediate"
-)
 
 
 def print_comparison_summary(result) -> None:
@@ -131,8 +117,31 @@ def print_comparison_summary(result) -> None:
     print(f"Total comparison duration: {result.total_duration_seconds:.2f}s")
 
 
-def main() -> None:
-    dataset = load_dataset(DATASET_PATH)
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Run a multi-model evaluation comparison."
+    )
+
+    parser.add_argument(
+        "config",
+        type=Path,
+        help="Path to the comparison YAML configuration file.",
+    )
+
+    args = parser.parse_args(argv)
+
+    config = load_comparison_config(args.config)
+
+    project_root = Path(__file__).resolve().parents[1]
+
+    dataset_path = (
+        project_root
+        / "evaluation"
+        / "datasets"
+        / config.dataset
+    )
+
+    dataset = load_dataset(dataset_path)
 
     print(f"Dataset: {dataset.metadata.name} v{dataset.metadata.version}")
     print(f"Tasks: {dataset.task_count}")
@@ -140,7 +149,7 @@ def main() -> None:
         f"Test cases: "
         f"{sum(len(task.test_cases) for task in dataset.tasks)}"
     )
-    print(f"Models: {', '.join(MODELS)}")
+    print(f"Models: {', '.join(config.models)}")
     print()
 
     runtime = OllamaRuntime()
@@ -149,8 +158,8 @@ def main() -> None:
     evaluation_runner = EvaluationRunner(
         runtime=runtime,
         execution_backend=execution_backend,
-        temperature=TEMPERATURE,
-        max_tokens=MAX_TOKENS,
+        temperature=config.temperature,
+        max_tokens=config.max_tokens,
     )
 
     comparison_runner = ModelComparisonRunner(evaluation_runner)
@@ -159,7 +168,7 @@ def main() -> None:
 
     result = comparison_runner.evaluate(
         dataset=dataset,
-        models=MODELS,
+        models=config.models,
     )
 
     print_comparison_summary(result)

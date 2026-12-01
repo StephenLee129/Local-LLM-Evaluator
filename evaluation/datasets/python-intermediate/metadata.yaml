@@ -4,4 +4,17 @@ description: >
   stacks, sorting, hash maps, sliding windows, array manipulation,
   and two-pointer techniques. Tasks emphasize correctness across
   edge cases, duplicate values, and non-trivial inputs.
+
 version: 1.0.0
+language: python
+category: algorithmic-problem-solving
+difficulty: intermediate
+
+tags:
+  - algorithms
+  - data-structures
+  - arrays
+  - strings
+  - problem-solving
+
+task_file: tasks.jsonl

@@ -2,4 +2,19 @@ name: python-basics
 description: >
   A foundational Python code-generation evaluation dataset covering
   strings, lists, dictionaries, algorithms, and recursion.
+
 version: "1.0.0"
+language: python
+category: programming-fundamentals
+difficulty: beginner
+
+tags:
+  - python
+  - fundamentals
+  - strings
+  - lists
+  - dictionaries
+  - algorithms
+  - recursion
+
+task_file: tasks.jsonl

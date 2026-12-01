@@ -22,9 +22,9 @@ def load_dataset(dataset_path: Path) -> EvaluationDataset:
         )
 
     metadata_path = dataset_path / "metadata.yaml"
-    tasks_path = dataset_path / "tasks.jsonl"
 
     metadata = _load_metadata(metadata_path)
+    tasks_path = dataset_path / metadata.task_file
     tasks = _load_tasks(tasks_path)
 
     try:

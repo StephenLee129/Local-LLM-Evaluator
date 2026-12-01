@@ -187,3 +187,26 @@ class TestLoadDataset:
 
         with pytest.raises(ValueError, match="must be unique"):
             load_dataset(dataset_directory)
+
+    def test_loads_dataset_with_custom_task_file(self, dataset_directory):
+        metadata_path = dataset_directory / "metadata.yaml"
+        metadata = yaml.safe_load(
+            metadata_path.read_text(encoding="utf-8")
+        )
+
+        metadata["task_file"] = "custom_tasks.jsonl"
+
+        metadata_path.write_text(
+            yaml.safe_dump(metadata),
+            encoding="utf-8",
+        )
+
+        original_tasks_path = dataset_directory / "tasks.jsonl"
+        custom_tasks_path = dataset_directory / "custom_tasks.jsonl"
+
+        original_tasks_path.rename(custom_tasks_path)
+
+        dataset = load_dataset(dataset_directory)
+
+        assert dataset.task_count == 1
+        assert dataset.tasks[0].task_id == "palindrome"

@@ -1,6 +1,6 @@
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 def _validate_json_value(value: object, path: str = "value") -> None:
@@ -103,12 +103,19 @@ class DatasetMetadata:
     name: str
     description: str
     version: str
+    language: str = "python"
+    category: str | None = None
+    difficulty: str | None = None
+    tags: list[str] = field(default_factory=list)
+    task_file: str = "tasks.jsonl"
 
     def __post_init__(self) -> None:
         required_fields = {
             "name": self.name,
             "description": self.description,
             "version": self.version,
+            "language": self.language,
+            "task_file": self.task_file,
         }
 
         for field_name, value in required_fields.items():
@@ -116,6 +123,28 @@ class DatasetMetadata:
                 raise ValueError(
                     f"{field_name} must be a non-empty string."
                 )
+
+        optional_fields = {
+            "category": self.category,
+            "difficulty": self.difficulty,
+        }
+
+        for field_name, value in optional_fields.items():
+            if value is not None and (
+                not isinstance(value, str) or not value.strip()
+            ):
+                raise ValueError(
+                    f"{field_name} must be a non-empty string when provided."
+                )
+
+        if not isinstance(self.tags, list):
+            raise TypeError("tags must be a list.")
+
+        if not all(
+            isinstance(tag, str) and tag.strip()
+            for tag in self.tags
+        ):
+            raise ValueError("Every tag must be a non-empty string.")
 
         if not re.fullmatch(
             r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)",
