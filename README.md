@@ -99,6 +99,48 @@ Generated code is executed through an execution backend rather than directly in 
 
 The evaluation workflow currently has its own entry point rather than being registered as an experiment type in the YAML benchmark orchestrator.
 
+#### LLM-as-a-Judge Scoring
+
+For tasks where deterministic expected outputs are unsuitable, the evaluator
+will support rubric-based LLM-as-a-judge evaluation.
+
+The initial implementation uses a five-point integer scoring scale for
+individual rubric criteria:
+
+| Score | Interpretation |
+|---|---|
+| 1 | Very poor |
+| 2 | Poor |
+| 3 | Adequate |
+| 4 | Good |
+| 5 | Excellent |
+
+Each criterion receives an individual score and supporting explanation.
+Criterion weights are used to calculate a weighted overall score.
+
+**Scoring scale rationale**
+
+The five-point scale was selected as a practical balance between
+interpretability and rating granularity. A survey of LLM-as-a-judge research
+identifies 1–3, 1–5, and 1–10 as established discrete scoring ranges.
+Five-point rubric-based scoring is therefore a recognized approach rather
+than a project-specific scoring convention.
+
+The choice does not imply that five points are universally more accurate
+than seven or ten. More rating options can provide additional granularity,
+but LLM judges may not reliably distinguish adjacent ratings. Research such
+as CheckEval also highlights rating inconsistency as a limitation of
+conventional Likert-style LLM evaluation.
+
+The scale will be treated as an initial design decision and can be revisited
+through validation against human-rated examples.
+
+**References**
+
+- [A Survey on LLM-as-a-Judge (2026)](https://doi.org/10.1016/j.xinn.2025.101253)
+- [CheckEval: A Reliable LLM-as-a-Judge Framework for Evaluating Text
+  Generation Using Checklists (EMNLP 2025)](https://aclanthology.org/2025.emnlp-main.796/)
+
 ## Implemented Features
 
 ### Inference Runtime Abstraction
