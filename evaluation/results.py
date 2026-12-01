@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass
 
 from evaluation.models import EvaluationConfig, JSONValue
@@ -20,11 +21,32 @@ class TestCaseResult:
 
 @dataclass
 class CriterionScore:
-    """The judge's score and explanation for one rubric criterion."""
+    """The judge's integer score and explanation for one rubric criterion."""
 
     criterion: str
-    score: float
+    score: int
     explanation: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.criterion, str) or not self.criterion.strip():
+            raise ValueError("Criterion name must be a non-empty string.")
+
+        if (
+            isinstance(self.score, bool)
+            or not isinstance(self.score, int)
+        ):
+            raise TypeError("Criterion score must be an integer.")
+
+        if not 1 <= self.score <= 5:
+            raise ValueError("Criterion score must be between 1 and 5.")
+
+        if (
+            not isinstance(self.explanation, str)
+            or not self.explanation.strip()
+        ):
+            raise ValueError(
+                "Criterion explanation must be a non-empty string."
+            )
 
 
 @dataclass
@@ -34,6 +56,49 @@ class JudgeResult:
     judge_model: str
     criterion_scores: list[CriterionScore]
     overall_score: float
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.judge_model, str) or not self.judge_model.strip():
+            raise ValueError("Judge model must be a non-empty string.")
+
+        if not isinstance(self.criterion_scores, list):
+            raise TypeError("criterion_scores must be a list.")
+
+        if not self.criterion_scores:
+            raise ValueError(
+                "Judge result must contain at least one criterion score."
+            )
+
+        if not all(
+            isinstance(item, CriterionScore)
+            for item in self.criterion_scores
+        ):
+            raise TypeError(
+                "All criterion scores must be CriterionScore instances."
+            )
+
+        criterion_names = [
+            item.criterion for item in self.criterion_scores
+        ]
+
+        if len(criterion_names) != len(set(criterion_names)):
+            raise ValueError(
+                "Judge result criterion names must be unique."
+            )
+
+        if (
+            isinstance(self.overall_score, bool)
+            or not isinstance(self.overall_score, (int, float))
+        ):
+            raise TypeError("Overall score must be a number.")
+
+        if (
+            not math.isfinite(self.overall_score)
+            or not 1 <= self.overall_score <= 5
+        ):
+            raise ValueError(
+                "Overall score must be finite and between 1 and 5."
+            )
 
 
 @dataclass

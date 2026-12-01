@@ -1,7 +1,9 @@
 import pytest
 
 from evaluation.results import (
+    CriterionScore,
     EvaluationResult,
+    JudgeResult,
     TaskEvaluationResult,
     TestCaseResult,
 )
@@ -336,3 +338,170 @@ def test_evaluation_result_stores_configuration():
     assert result.config is config
     assert result.config.generation.model == "qwen2.5-coder:7b"
     assert result.config.judge.model == "llama3.1:8b"
+
+
+# CriterionScore tests
+
+
+def test_criterion_score_stores_values():
+    result = CriterionScore(
+        criterion="Correctness",
+        score=4,
+        explanation="The response is mostly accurate.",
+    )
+
+    assert result.criterion == "Correctness"
+    assert result.score == 4
+    assert result.explanation == "The response is mostly accurate."
+
+
+@pytest.mark.parametrize("score", [1, 2, 3, 4, 5])
+def test_criterion_score_accepts_valid_integer_scores(score):
+    result = CriterionScore(
+        criterion="Correctness",
+        score=score,
+        explanation="Valid score.",
+    )
+
+    assert result.score == score
+
+
+@pytest.mark.parametrize("score", [0, 6, -1])
+def test_criterion_score_rejects_out_of_range_scores(score):
+    with pytest.raises(ValueError, match="between 1 and 5"):
+        CriterionScore(
+            criterion="Correctness",
+            score=score,
+            explanation="Invalid score.",
+        )
+
+
+@pytest.mark.parametrize("score", [True, False, 3.5, "4"])
+def test_criterion_score_rejects_non_integer_scores(score):
+    with pytest.raises(TypeError, match="must be an integer"):
+        CriterionScore(
+            criterion="Correctness",
+            score=score,
+            explanation="Invalid score.",
+        )
+
+
+@pytest.mark.parametrize(
+    ("criterion", "explanation"),
+    [
+        ("", "Explanation."),
+        ("   ", "Explanation."),
+        ("Correctness", ""),
+        ("Correctness", "   "),
+    ],
+)
+def test_criterion_score_rejects_empty_text(criterion, explanation):
+    with pytest.raises(ValueError):
+        CriterionScore(
+            criterion=criterion,
+            score=4,
+            explanation=explanation,
+        )
+
+
+# JudgeResult tests
+
+
+def test_judge_result_stores_values():
+    criterion_scores = [
+        CriterionScore(
+            criterion="Correctness",
+            score=4,
+            explanation="Mostly accurate.",
+        ),
+        CriterionScore(
+            criterion="Clarity",
+            score=5,
+            explanation="Very clear.",
+        ),
+    ]
+
+    result = JudgeResult(
+        judge_model="llama3.1:8b",
+        criterion_scores=criterion_scores,
+        overall_score=4.6,
+    )
+
+    assert result.judge_model == "llama3.1:8b"
+    assert result.criterion_scores == criterion_scores
+    assert result.overall_score == pytest.approx(4.6)
+
+
+def test_judge_result_accepts_single_criterion():
+    result = JudgeResult(
+        judge_model="llama3.1:8b",
+        criterion_scores=[
+            CriterionScore(
+                criterion="Quality",
+                score=3,
+                explanation="Acceptable.",
+            ),
+        ],
+        overall_score=3.0,
+    )
+
+    assert len(result.criterion_scores) == 1
+
+
+def test_judge_result_rejects_empty_model():
+    with pytest.raises(ValueError, match="Judge model"):
+        JudgeResult(
+            judge_model=" ",
+            criterion_scores=[
+                CriterionScore("Quality", 3, "Acceptable."),
+            ],
+            overall_score=3.0,
+        )
+
+
+def test_judge_result_rejects_empty_criterion_scores():
+    with pytest.raises(ValueError, match="at least one"):
+        JudgeResult(
+            judge_model="llama3.1:8b",
+            criterion_scores=[],
+            overall_score=3.0,
+        )
+
+
+def test_judge_result_rejects_duplicate_criteria():
+    criterion_scores = [
+        CriterionScore("Quality", 3, "Acceptable."),
+        CriterionScore("Quality", 4, "Good."),
+    ]
+
+    with pytest.raises(ValueError, match="unique"):
+        JudgeResult(
+            judge_model="llama3.1:8b",
+            criterion_scores=criterion_scores,
+            overall_score=3.5,
+        )
+
+
+@pytest.mark.parametrize("score", [0, 6, -1, float("inf"), float("nan")])
+def test_judge_result_rejects_invalid_overall_scores(score):
+    with pytest.raises(ValueError, match="finite and between 1 and 5"):
+        JudgeResult(
+            judge_model="llama3.1:8b",
+            criterion_scores=[
+                CriterionScore("Quality", 3, "Acceptable."),
+            ],
+            overall_score=score,
+        )
+
+
+@pytest.mark.parametrize("score", [True, "3"])
+def test_judge_result_rejects_non_numeric_overall_scores(score):
+    with pytest.raises(TypeError, match="must be a number"):
+        JudgeResult(
+            judge_model="llama3.1:8b",
+            criterion_scores=[
+                CriterionScore("Quality", 3, "Acceptable."),
+            ],
+            overall_score=score,
+        )
+
