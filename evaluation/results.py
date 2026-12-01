@@ -17,6 +17,7 @@ class TestCaseResult:
     actual_output: JSONValue | None
     passed: bool
     error: str | None = None
+    details: JSONValue | None = None
 
 
 @dataclass

@@ -85,7 +85,7 @@ def test_execute_sends_request_and_returns_result():
         headers={
             "X-Worker-Token": WORKER_TOKEN,
         },
-        timeout=15,
+        timeout=45,
     )
 
 

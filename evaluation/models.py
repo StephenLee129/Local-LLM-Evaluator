@@ -164,20 +164,57 @@ def _validate_inference_config(
 
 
 @dataclass
+class TestOperation:
+    """A single method call within a class-operation test case."""
+    __test__ = False
+
+    method: str
+    args: list[JSONValue] = field(default_factory=list)
+    expected_output: JSONValue = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.method, str) or not self.method.strip():
+            raise ValueError("Operation method must be a non-empty string.")
+
+        if not isinstance(self.args, list):
+            raise TypeError("Operation args must be a list.")
+
+        _validate_json_value(self.args, "operation args")
+        _validate_json_value(self.expected_output, "operation expected_output")
+
+
+@dataclass
 class TestCase:
-    """A single test case containing function arguments and expected output."""
+    """A test case for function calls or class-operation sequences."""
 
     __test__ = False
 
-    input: list[JSONValue]
-    expected_output: JSONValue
+    input: list[JSONValue] = field(default_factory=list)
+    expected_output: JSONValue = None
+    setup: list[JSONValue] = field(default_factory=list)
+    operations: list[TestOperation] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not isinstance(self.input, list):
             raise TypeError("Test case input must be a list.")
 
+        if not isinstance(self.setup, list):
+            raise TypeError("Test case setup must be a list.")
+
+        if not isinstance(self.operations, list):
+            raise TypeError("Test case operations must be a list.")
+
+        if not all(
+            isinstance(operation, TestOperation)
+            for operation in self.operations
+        ):
+            raise TypeError(
+                "All test case operations must be TestOperation instances."
+            )
+
         _validate_json_value(self.input, "input")
         _validate_json_value(self.expected_output, "expected_output")
+        _validate_json_value(self.setup, "setup")
 
 
 @dataclass
@@ -216,6 +253,7 @@ class EvaluationTask:
     description: str
     instructions: str
     evaluation_strategy: str = "deterministic"
+    test_protocol: str = "function_call"
     language: str | None = "python"
     entry_point: str | None = None
     test_cases: list[TestCase] = field(default_factory=list)
@@ -244,6 +282,18 @@ class EvaluationTask:
                 f"'{self.evaluation_strategy}'. "
                 "Supported strategies are 'deterministic', "
                 "'llm_judge', and 'hybrid'."
+            )
+
+        supported_protocols = {
+            "function_call",
+            "class_operations",
+        }
+
+        if self.test_protocol not in supported_protocols:
+            raise ValueError(
+                f"Unsupported test protocol '{self.test_protocol}'. "
+                "Supported protocols are 'function_call' and "
+                "'class_operations'."
             )
 
         if self.language is not None and (
@@ -295,6 +345,8 @@ class EvaluationTask:
             raise ValueError(
                 "Implementation tasks must have at least one test case."
             )
+
+        self._validate_test_protocol()
 
     def _validate_deterministic_task(self) -> None:
         """Validate fields required for deterministic code evaluation."""
@@ -355,6 +407,29 @@ class EvaluationTask:
         if not math.isclose(total_weight, 1.0, rel_tol=1e-9, abs_tol=1e-9):
             raise ValueError("Rubric criterion weights must sum to 1.0.")
 
+    def _validate_test_protocol(self) -> None:
+        """Validate test cases against the selected execution protocol."""
+
+        if self.test_protocol == "function_call":
+            for test_case in self.test_cases:
+                if test_case.setup or test_case.operations:
+                    raise ValueError(
+                        "Function-call test cases cannot define setup "
+                        "or operations."
+                    )
+
+        elif self.test_protocol == "class_operations":
+            for test_case in self.test_cases:
+                if test_case.input:
+                    raise ValueError(
+                        "Class-operation test cases cannot define input."
+                    )
+
+                if not test_case.operations:
+                    raise ValueError(
+                        "Class-operation test cases must define "
+                        "at least one operation."
+                    )
 
 @dataclass
 class DatasetMetadata:

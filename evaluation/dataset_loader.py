@@ -9,6 +9,7 @@ from evaluation.models import (
     EvaluationTask,
     RubricCriterion,
     TestCase,
+    TestOperation,
 )
 
 
@@ -84,11 +85,19 @@ def _load_tasks(tasks_path: Path) -> list[EvaluationTask]:
                 if not isinstance(test_cases_data, list):
                     raise ValueError("Task test_cases must be a JSON array.")
 
-                test_cases = [
-                    TestCase(**test_case_data)
-                    for test_case_data in test_cases_data
-                    if isinstance(test_case_data, dict)
-                ]
+                test_cases = []
+
+                for test_case_data in test_cases_data:
+                    test_case_data = dict(test_case_data)
+
+                    operations = test_case_data.get("operations", [])
+
+                    test_case_data["operations"] = [
+                        TestOperation(**operation_data)
+                        for operation_data in operations
+                    ]
+
+                    test_cases.append(TestCase(**test_case_data))
 
                 if len(test_cases) != len(test_cases_data):
                     raise ValueError(

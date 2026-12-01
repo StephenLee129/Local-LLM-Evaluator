@@ -13,7 +13,7 @@ class DockerExecutionBackend(ExecutionBackend):
 
     IMAGE = "python:3.12-slim"
 
-    EXECUTION_TIMEOUT_SECONDS = 10
+    EXECUTION_TIMEOUT_SECONDS = 30
     CLEANUP_TIMEOUT_SECONDS = 5
     MAX_CODE_BYTES = 16_000
 

@@ -10,6 +10,7 @@ from evaluation.models import (
     JudgeConfig,
     RubricCriterion,
     TestCase,
+    TestOperation,
 )
 from evaluation.runner import EvaluationRunner
 from execution.base import ExecutionBackend
@@ -745,6 +746,38 @@ def hybrid_task(task):
     )
 
 @pytest.fixture
+def class_operations_task():
+    return EvaluationTask(
+        task_id="lru-cache",
+        description="Implement a least recently used cache.",
+        instructions=(
+            "Implement an LRUCache class with a capacity-based constructor, "
+            "put(key, value), and get(key) methods."
+        ),
+        evaluation_strategy="deterministic",
+        test_protocol="class_operations",
+        language="python",
+        entry_point="LRUCache",
+        test_cases=[
+            TestCase(
+                setup=[2],
+                operations=[
+                    TestOperation(
+                        method="put",
+                        args=["a", 1],
+                        expected_output=None,
+                    ),
+                    TestOperation(
+                        method="get",
+                        args=["a"],
+                        expected_output=1,
+                    ),
+                ],
+            ),
+        ],
+    )
+
+@pytest.fixture
 def hybrid_response():
     return """Here is the implementation.
 
@@ -1012,3 +1045,78 @@ def test_extract_python_code_rejects_empty_code_block():
     assert str(exc_info.value) == (
         "The generated Python code block is empty."
     )
+
+def test_deterministic_prompt_requests_function(runner, task):
+    prompt = runner._build_prompt(task)
+
+    assert "Implement the function named `add`" in prompt
+    assert "Return only executable Python code." in prompt
+    assert "Do not include Markdown code fences." in prompt
+    assert "class named" not in prompt
+
+
+def test_deterministic_prompt_requests_class(
+    runner,
+    class_operations_task,
+):
+    prompt = runner._build_prompt(class_operations_task)
+
+    assert "Implement the class named `LRUCache`" in prompt
+    assert "Return only executable Python code." in prompt
+    assert "Do not include Markdown code fences." in prompt
+    assert "function named" not in prompt
+
+
+def test_hybrid_prompt_requests_function(hybrid_task):
+    prompt = EvaluationRunner._build_prompt(hybrid_task)
+
+    assert "Implement the function named `add`" in prompt
+    assert "exactly one Python code block" in prompt
+    assert "marked with ```python" in prompt
+    assert "explain your implementation" in prompt
+
+
+def test_hybrid_prompt_requests_class(class_operations_task):
+    hybrid_class_task = EvaluationTask(
+        task_id="hybrid-lru-cache",
+        description="Implement and explain an LRU cache.",
+        instructions=class_operations_task.instructions,
+        evaluation_strategy="hybrid",
+        test_protocol="class_operations",
+        language="python",
+        entry_point="LRUCache",
+        test_cases=class_operations_task.test_cases,
+        rubric=[
+            RubricCriterion(
+                criterion="Correctness",
+                description="The cache behaves correctly.",
+                weight=0.6,
+            ),
+            RubricCriterion(
+                criterion="Explanation",
+                description="The implementation is clearly explained.",
+                weight=0.4,
+            ),
+        ],
+    )
+
+    prompt = EvaluationRunner._build_prompt(hybrid_class_task)
+
+    assert "Implement the class named `LRUCache`" in prompt
+    assert "exactly one Python code block" in prompt
+    assert "marked with ```python" in prompt
+    assert "explain your implementation" in prompt
+    assert "function named" not in prompt
+
+
+def test_judge_prompt_does_not_require_implementation(
+    runner,
+    judge_task,
+):
+    prompt = runner._build_prompt(judge_task)
+
+    assert "Explain overfitting in machine learning." in prompt
+    assert "Provide a complete, clear response" in prompt
+    assert "function named" not in prompt
+    assert "class named" not in prompt
+    assert "Python code block" not in prompt

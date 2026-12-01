@@ -402,6 +402,12 @@ Instructions:
 Provide a complete, clear response that addresses the task.
 """
 
+        implementation_type = (
+            "class"
+            if task.test_protocol == "class_operations"
+            else "function"
+        )
+
         if task.evaluation_strategy == "hybrid":
             return f"""You are an experienced Python programmer.
 
@@ -414,7 +420,7 @@ Instructions:
 {task.instructions}
 
 Requirements:
-- Implement the function named `{task.entry_point}`.
+- Implement the {implementation_type} named `{task.entry_point}`.
 - Include exactly one Python code block, marked with ```python.
 - Put the complete implementation inside that code block.
 - Do not put any implementation code outside the Python code block.
@@ -424,7 +430,7 @@ Requirements:
 
         return f"""You are an experienced Python programmer.
 
-Implement the requested function.
+Implement the requested {implementation_type}.
 
 Task: {task.description}
 
@@ -432,7 +438,7 @@ Instructions:
 {task.instructions}
 
 Requirements:
-- Implement the function named `{task.entry_point}`.
+- Implement the {implementation_type} named `{task.entry_point}`.
 - Return only executable Python code.
 - Do not include Markdown code fences.
 - Do not include explanations or test cases.
@@ -476,6 +482,7 @@ Requirements:
                     actual_output=item.get("actual_output"),
                     passed=item["passed"],
                     error=error,
+                    details=item.get("details"),
                 )
             )
 
@@ -495,6 +502,7 @@ Requirements:
                 actual_output=None,
                 passed=False,
                 error=error,
+                details=None,
             )
             for test_case in task.test_cases
         ]

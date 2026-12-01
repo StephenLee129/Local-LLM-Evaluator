@@ -10,7 +10,7 @@ class RemoteExecutionBackend(ExecutionBackend):
     """Execution backend that submits Python code to a remote worker."""
 
     DEFAULT_BASE_URL = "http://127.0.0.1:8765"
-    DEFAULT_TIMEOUT_SECONDS = 15
+    DEFAULT_TIMEOUT_SECONDS = 45
 
     WORKER_URL_ENV = "LLM_EVAL_WORKER_URL"
     WORKER_TOKEN_ENV = "LLM_EVAL_WORKER_TOKEN"
