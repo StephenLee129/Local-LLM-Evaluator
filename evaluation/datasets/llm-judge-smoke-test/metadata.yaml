@@ -1,0 +1,12 @@
+name: llm-judge-smoke-test
+description: >
+  A small general-knowledge dataset for testing LLM-as-a-judge evaluation.
+version: "1.0.0"
+language: general
+category: machine-learning
+difficulty: beginner
+tags:
+  - llm-judge
+  - machine-learning
+  - smoke-test
+task_file: tasks.jsonl
