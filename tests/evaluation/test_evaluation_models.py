@@ -3,8 +3,12 @@ import math
 
 from evaluation.models import (
     DatasetMetadata,
+    EvaluationConfig,
     EvaluationDataset,
     EvaluationTask,
+    GenerationConfig,
+    JudgeConfig,
+    RubricCriterion,
     TestCase as EvaluationTestCase,
 )
 
@@ -179,6 +183,152 @@ class TestEvaluationTask:
                 test_cases=["not a test case"],
             )
 
+
+class TestRubricCriterion:
+    def test_accepts_valid_criterion(self):
+        criterion = RubricCriterion(
+            criterion="correctness",
+            description="The response is factually correct.",
+            weight=0.7,
+        )
+
+        assert criterion.criterion == "correctness"
+        assert criterion.weight == 0.7
+
+    @pytest.mark.parametrize("field_name", ["criterion", "description"])
+    @pytest.mark.parametrize("value", ["", "   "])
+    def test_rejects_empty_required_fields(self, field_name, value):
+        fields = {
+            "criterion": "correctness",
+            "description": "The response is factually correct.",
+            "weight": 1.0,
+        }
+        fields[field_name] = value
+
+        with pytest.raises(ValueError, match=field_name):
+            RubricCriterion(**fields)
+
+    @pytest.mark.parametrize("weight", [0, -0.1, float("nan"), float("inf")])
+    def test_rejects_invalid_weights(self, weight):
+        with pytest.raises(ValueError, match="finite positive number"):
+            RubricCriterion(
+                criterion="correctness",
+                description="The response is factually correct.",
+                weight=weight,
+            )
+
+    def test_rejects_non_numeric_weight(self):
+        with pytest.raises(TypeError, match="must be a number"):
+            RubricCriterion(
+                criterion="correctness",
+                description="The response is factually correct.",
+                weight="1.0",
+            )
+
+
+class TestLLMJudgeTask:
+    @pytest.fixture
+    def rubric(self):
+        return [
+            RubricCriterion(
+                criterion="correctness",
+                description="The response is factually correct.",
+                weight=0.7,
+            ),
+            RubricCriterion(
+                criterion="clarity",
+                description="The response is clear and understandable.",
+                weight=0.3,
+            ),
+        ]
+
+    def test_accepts_valid_judge_task(self, rubric):
+        task = EvaluationTask(
+            task_id="explain-binary-search",
+            description="Explain binary search.",
+            instructions="Explain how binary search works.",
+            evaluation_strategy="llm_judge",
+            language=None,
+            rubric=rubric,
+        )
+
+        assert task.evaluation_strategy == "llm_judge"
+        assert task.entry_point is None
+        assert task.test_cases == []
+        assert task.rubric == rubric
+
+    def test_rejects_missing_rubric(self):
+        with pytest.raises(ValueError, match="at least one rubric"):
+            EvaluationTask(
+                task_id="explain-binary-search",
+                description="Explain binary search.",
+                instructions="Explain how binary search works.",
+                evaluation_strategy="llm_judge",
+                language=None,
+            )
+
+    def test_rejects_rubric_weights_not_summing_to_one(self):
+        rubric = [
+            RubricCriterion(
+                criterion="correctness",
+                description="Correctness.",
+                weight=0.5,
+            ),
+            RubricCriterion(
+                criterion="clarity",
+                description="Clarity.",
+                weight=0.3,
+            ),
+        ]
+
+        with pytest.raises(ValueError, match="must sum to 1.0"):
+            EvaluationTask(
+                task_id="explain-binary-search",
+                description="Explain binary search.",
+                instructions="Explain how binary search works.",
+                evaluation_strategy="llm_judge",
+                language=None,
+                rubric=rubric,
+            )
+
+    def test_rejects_duplicate_criterion_names(self):
+        rubric = [
+            RubricCriterion("correctness", "First criterion.", 0.5),
+            RubricCriterion("correctness", "Second criterion.", 0.5),
+        ]
+
+        with pytest.raises(ValueError, match="must be unique"):
+            EvaluationTask(
+                task_id="explain-binary-search",
+                description="Explain binary search.",
+                instructions="Explain how binary search works.",
+                evaluation_strategy="llm_judge",
+                language=None,
+                rubric=rubric,
+            )
+
+    def test_rejects_deterministic_fields(self, rubric):
+        with pytest.raises(ValueError, match="cannot define an entry_point"):
+            EvaluationTask(
+                task_id="explain-binary-search",
+                description="Explain binary search.",
+                instructions="Explain how binary search works.",
+                evaluation_strategy="llm_judge",
+                language=None,
+                entry_point="explain",
+                rubric=rubric,
+            )
+
+    def test_rejects_unsupported_strategy(self):
+        with pytest.raises(ValueError, match="Unsupported evaluation strategy"):
+            EvaluationTask(
+                task_id="explain-binary-search",
+                description="Explain binary search.",
+                instructions="Explain how binary search works.",
+                evaluation_strategy="unknown",
+            )
+
+
 class TestDatasetMetadata:
 
     def test_accepts_valid_metadata(self):
@@ -334,3 +484,90 @@ class TestEvaluationDataset:
                 metadata=metadata,
                 tasks=[task, duplicate_task],
             )
+
+
+class TestGenerationConfig:
+    def test_stores_values(self):
+        config = GenerationConfig(
+            model="qwen2.5-coder:7b",
+            runtime="ollama",
+            temperature=0.2,
+            max_tokens=500,
+        )
+
+        assert config.model == "qwen2.5-coder:7b"
+        assert config.runtime == "ollama"
+        assert config.temperature == 0.2
+        assert config.max_tokens == 500
+
+    def test_supports_default_values(self):
+        config = GenerationConfig(
+            model="qwen2.5-coder:7b",
+            runtime="ollama",
+        )
+
+        assert config.temperature == 0.0
+        assert config.max_tokens is None
+
+
+class TestJudgeConfig:
+    def test_defaults_to_five_point_scale(self):
+        config = JudgeConfig(
+            model="llama3.1:8b",
+            runtime="ollama",
+        )
+
+        assert config.score_min == 1
+        assert config.score_max == 5
+
+    def test_stores_independent_model_settings(self):
+        config = JudgeConfig(
+            model="llama3.1:8b",
+            runtime="ollama",
+            temperature=0.1,
+            max_tokens=1000,
+        )
+
+        assert config.model == "llama3.1:8b"
+        assert config.temperature == 0.1
+        assert config.max_tokens == 1000
+
+    def test_rejects_invalid_score_range(self):
+        with pytest.raises(ValueError):
+            JudgeConfig(
+                model="llama3.1:8b",
+                runtime="ollama",
+                score_min=5,
+                score_max=1,
+            )
+
+
+class TestEvaluationConfig:
+    def test_stores_generation_and_judge_configs(self):
+        generation = GenerationConfig(
+            model="qwen2.5-coder:7b",
+            runtime="ollama",
+        )
+        judge = JudgeConfig(
+            model="llama3.1:8b",
+            runtime="ollama",
+        )
+
+        config = EvaluationConfig(
+            generation=generation,
+            judge=judge,
+        )
+
+        assert config.generation is generation
+        assert config.judge is judge
+
+    def test_supports_deterministic_only_evaluation(self):
+        generation = GenerationConfig(
+            model="qwen2.5-coder:7b",
+            runtime="ollama",
+        )
+
+        config = EvaluationConfig(generation=generation)
+
+        assert config.generation is generation
+        assert config.judge is None

@@ -45,6 +45,125 @@ type JSONValue = (
 
 
 @dataclass
+class GenerationConfig:
+    """Configuration for the model being evaluated."""
+
+    model: str
+    runtime: str
+    temperature: float = 0.0
+    max_tokens: int | None = None
+
+    def __post_init__(self) -> None:
+        _validate_inference_config(
+            model=self.model,
+            runtime=self.runtime,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+            config_name="Generation",
+        )
+
+
+@dataclass
+class JudgeConfig:
+    """Configuration for the model judging generated responses."""
+
+    model: str
+    runtime: str
+    temperature: float = 0.0
+    max_tokens: int | None = None
+    score_min: int = 1
+    score_max: int = 5
+
+    def __post_init__(self) -> None:
+        _validate_inference_config(
+            model=self.model,
+            runtime=self.runtime,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+            config_name="Judge",
+        )
+
+        if (
+            isinstance(self.score_min, bool)
+            or not isinstance(self.score_min, int)
+        ):
+            raise TypeError("Judge score_min must be an integer.")
+
+        if (
+            isinstance(self.score_max, bool)
+            or not isinstance(self.score_max, int)
+        ):
+            raise TypeError("Judge score_max must be an integer.")
+
+        if self.score_min >= self.score_max:
+            raise ValueError(
+                "Judge score_max must be greater than score_min."
+            )
+
+
+@dataclass
+class EvaluationConfig:
+    """Configuration for a complete model quality evaluation."""
+
+    generation: GenerationConfig
+    judge: JudgeConfig | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.generation, GenerationConfig):
+            raise TypeError(
+                "generation must be a GenerationConfig instance."
+            )
+
+        if self.judge is not None and not isinstance(
+            self.judge, JudgeConfig
+        ):
+            raise TypeError(
+                "judge must be a JudgeConfig instance or None."
+            )
+
+
+def _validate_inference_config(
+    model: str,
+    runtime: str,
+    temperature: float,
+    max_tokens: int | None,
+    config_name: str,
+) -> None:
+    """Validate shared model inference configuration fields."""
+
+    for field_name, value in {
+        "model": model,
+        "runtime": runtime,
+    }.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(
+                f"{config_name} {field_name} must be a non-empty string."
+            )
+
+    if (
+        isinstance(temperature, bool)
+        or not isinstance(temperature, (int, float))
+    ):
+        raise TypeError(
+            f"{config_name} temperature must be a number."
+        )
+
+    if not math.isfinite(temperature) or temperature < 0:
+        raise ValueError(
+            f"{config_name} temperature must be finite and non-negative."
+        )
+
+    if max_tokens is not None and (
+        isinstance(max_tokens, bool)
+        or not isinstance(max_tokens, int)
+        or max_tokens <= 0
+    ):
+        raise ValueError(
+            f"{config_name} max_tokens must be a positive integer or None."
+        )
+
+
+@dataclass
 class TestCase:
     """A single test case containing function arguments and expected output."""
 
@@ -62,27 +181,92 @@ class TestCase:
 
 
 @dataclass
+class RubricCriterion:
+    """A single criterion used to judge a generated response."""
+
+    criterion: str
+    description: str
+    weight: float
+
+    def __post_init__(self) -> None:
+        for field_name, value in {
+            "criterion": self.criterion,
+            "description": self.description,
+        }.items():
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"Rubric {field_name} must be a non-empty string."
+                )
+
+        if (
+            isinstance(self.weight, bool)
+            or not isinstance(self.weight, (int, float))
+        ):
+            raise TypeError("Rubric weight must be a number.")
+
+        if not math.isfinite(self.weight) or self.weight <= 0:
+            raise ValueError("Rubric weight must be a finite positive number.")
+
+
+@dataclass
 class EvaluationTask:
-    """A code-generation task and its associated test cases."""
+    """A task evaluated using deterministic tests or an LLM judge."""
 
     task_id: str
     description: str
     instructions: str
-    language: str
-    entry_point: str
-    test_cases: list[TestCase]
+    evaluation_strategy: str = "deterministic"
+    language: str | None = "python"
+    entry_point: str | None = None
+    test_cases: list[TestCase] = field(default_factory=list)
+    rubric: list[RubricCriterion] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         required_fields = {
             "task_id": self.task_id,
             "description": self.description,
             "instructions": self.instructions,
-            "entry_point": self.entry_point,
         }
 
         for field_name, value in required_fields.items():
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{field_name} must be a non-empty string.")
+
+        if self.evaluation_strategy not in {"deterministic", "llm_judge"}:
+            raise ValueError(
+                f"Unsupported evaluation strategy "
+                f"'{self.evaluation_strategy}'. "
+                "Supported strategies are 'deterministic' and 'llm_judge'."
+            )
+
+        if self.language is not None and (
+            not isinstance(self.language, str) or not self.language.strip()
+        ):
+            raise ValueError("language must be a non-empty string when provided.")
+
+        if not isinstance(self.test_cases, list):
+            raise TypeError("test_cases must be a list.")
+
+        if not all(isinstance(item, TestCase) for item in self.test_cases):
+            raise TypeError("All test cases must be TestCase instances.")
+
+        if not isinstance(self.rubric, list):
+            raise TypeError("rubric must be a list.")
+
+        if not all(
+            isinstance(item, RubricCriterion) for item in self.rubric
+        ):
+            raise TypeError(
+                "All rubric items must be RubricCriterion instances."
+            )
+
+        if self.evaluation_strategy == "deterministic":
+            self._validate_deterministic_task()
+        else:
+            self._validate_judge_task()
+
+    def _validate_deterministic_task(self) -> None:
+        """Validate fields required for deterministic code evaluation."""
 
         if self.language != "python":
             raise ValueError(
@@ -90,11 +274,54 @@ class EvaluationTask:
                 "Currently, only Python is supported."
             )
 
-        if not isinstance(self.test_cases, list) or not self.test_cases:
-            raise ValueError("An evaluation task must have at least one test case.")
+        if not isinstance(self.entry_point, str) or not self.entry_point.strip():
+            raise ValueError(
+                "entry_point must be a non-empty string "
+                "for deterministic tasks."
+            )
 
-        if not all(isinstance(test_case, TestCase) for test_case in self.test_cases):
-            raise TypeError("All test cases must be TestCase instances.")
+        if not self.test_cases:
+            raise ValueError(
+                "Deterministic tasks must have at least one test case."
+            )
+
+        if self.rubric:
+            raise ValueError(
+                "Deterministic tasks cannot define an LLM judge rubric."
+            )
+
+    def _validate_judge_task(self) -> None:
+        """Validate fields required for LLM judge evaluation."""
+
+        if not self.rubric:
+            raise ValueError(
+                "LLM judge tasks must have at least one rubric criterion."
+            )
+
+        if self.entry_point is not None:
+            raise ValueError(
+                "LLM judge tasks cannot define an entry_point."
+            )
+
+        if self.test_cases:
+            raise ValueError(
+                "LLM judge tasks cannot define deterministic test cases."
+            )
+
+        criterion_names = [
+            criterion.criterion for criterion in self.rubric
+        ]
+
+        if len(criterion_names) != len(set(criterion_names)):
+            raise ValueError("Rubric criterion names must be unique.")
+
+        total_weight = sum(
+            criterion.weight for criterion in self.rubric
+        )
+
+        if not math.isclose(total_weight, 1.0, rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError("Rubric criterion weights must sum to 1.0.")
+
 
 @dataclass
 class DatasetMetadata:
@@ -153,6 +380,7 @@ class DatasetMetadata:
             raise ValueError(
                 "Dataset version must follow semantic versioning (MAJOR.MINOR.PATCH)."
             )
+
 
 @dataclass
 class EvaluationDataset:

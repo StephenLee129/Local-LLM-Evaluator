@@ -7,6 +7,7 @@ from evaluation.models import (
     DatasetMetadata,
     EvaluationDataset,
     EvaluationTask,
+    RubricCriterion,
     TestCase,
 )
 
@@ -78,7 +79,7 @@ def _load_tasks(tasks_path: Path) -> list[EvaluationTask]:
                 if not isinstance(task_data, dict):
                     raise ValueError("Task must be a JSON object.")
 
-                test_cases_data = task_data.get("test_cases")
+                test_cases_data = task_data.get("test_cases", [])
 
                 if not isinstance(test_cases_data, list):
                     raise ValueError("Task test_cases must be a JSON array.")
@@ -94,7 +95,24 @@ def _load_tasks(tasks_path: Path) -> list[EvaluationTask]:
                         "Every test case must be a JSON object."
                     )
 
+                rubric_data = task_data.get("rubric", [])
+
+                if not isinstance(rubric_data, list):
+                    raise ValueError("Task rubric must be a JSON array.")
+
+                rubric = [
+                    RubricCriterion(**criterion_data)
+                    for criterion_data in rubric_data
+                    if isinstance(criterion_data, dict)
+                ]
+
+                if len(rubric) != len(rubric_data):
+                    raise ValueError(
+                        "Every rubric criterion must be a JSON object."
+                    )
+
                 task_data["test_cases"] = test_cases
+                task_data["rubric"] = rubric
 
                 tasks.append(EvaluationTask(**task_data))
 

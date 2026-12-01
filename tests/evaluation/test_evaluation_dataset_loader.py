@@ -210,3 +210,104 @@ class TestLoadDataset:
 
         assert dataset.task_count == 1
         assert dataset.tasks[0].task_id == "palindrome"
+
+    def test_loads_llm_judge_task(self, dataset_directory):
+        tasks_path = dataset_directory / "tasks.jsonl"
+
+        judge_task = {
+            "task_id": "explain-binary-search",
+            "description": "Explain binary search.",
+            "instructions": "Explain how binary search works.",
+            "evaluation_strategy": "llm_judge",
+            "language": None,
+            "rubric": [
+                {
+                    "criterion": "correctness",
+                    "description": "The explanation is factually correct.",
+                    "weight": 0.7,
+                },
+                {
+                    "criterion": "clarity",
+                    "description": "The explanation is clear.",
+                    "weight": 0.3,
+                },
+            ],
+        }
+
+        tasks_path.write_text(
+            json.dumps(judge_task) + "\n",
+            encoding="utf-8",
+        )
+
+        dataset = load_dataset(dataset_directory)
+
+        task = dataset.tasks[0]
+
+        assert task.evaluation_strategy == "llm_judge"
+        assert task.entry_point is None
+        assert task.test_cases == []
+        assert len(task.rubric) == 2
+        assert task.rubric[0].criterion == "correctness"
+        assert task.rubric[0].weight == 0.7
+
+    def test_loads_mixed_evaluation_strategies(self, dataset_directory):
+        tasks_path = dataset_directory / "tasks.jsonl"
+        deterministic_task = json.loads(
+            tasks_path.read_text(encoding="utf-8")
+        )
+
+        judge_task = {
+            "task_id": "explain-binary-search",
+            "description": "Explain binary search.",
+            "instructions": "Explain how binary search works.",
+            "evaluation_strategy": "llm_judge",
+            "language": None,
+            "rubric": [
+                {
+                    "criterion": "correctness",
+                    "description": "The explanation is factually correct.",
+                    "weight": 1.0,
+                },
+            ],
+        }
+
+        tasks_path.write_text(
+            json.dumps(deterministic_task)
+            + "\n"
+            + json.dumps(judge_task)
+            + "\n",
+            encoding="utf-8",
+        )
+
+        dataset = load_dataset(dataset_directory)
+
+        assert dataset.task_count == 2
+        assert dataset.tasks[0].evaluation_strategy == "deterministic"
+        assert dataset.tasks[1].evaluation_strategy == "llm_judge"
+
+    def test_rejects_invalid_rubric(self, dataset_directory):
+        tasks_path = dataset_directory / "tasks.jsonl"
+
+        judge_task = {
+            "task_id": "invalid-judge-task",
+            "description": "Explain binary search.",
+            "instructions": "Explain how binary search works.",
+            "evaluation_strategy": "llm_judge",
+            "language": None,
+            "rubric": [
+                {
+                    "criterion": "correctness",
+                    "description": "The explanation is factually correct.",
+                    "weight": 0.5,
+                },
+            ],
+        }
+
+        tasks_path.write_text(
+            json.dumps(judge_task) + "\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="line 1"):
+            load_dataset(dataset_directory)
+

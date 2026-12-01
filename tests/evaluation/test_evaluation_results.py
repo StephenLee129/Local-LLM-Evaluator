@@ -302,3 +302,37 @@ def test_evaluation_result_handles_tasks_without_test_cases():
     assert result.task_accuracy == 0.0
     assert result.total_test_cases == 0
     assert result.test_case_accuracy == 0.0
+
+def test_evaluation_result_stores_configuration():
+    from evaluation.models import (
+        EvaluationConfig,
+        GenerationConfig,
+        JudgeConfig,
+    )
+
+    config = EvaluationConfig(
+        generation=GenerationConfig(
+            model="qwen2.5-coder:7b",
+            runtime="ollama",
+            temperature=0.0,
+            max_tokens=300,
+        ),
+        judge=JudgeConfig(
+            model="llama3.1:8b",
+            runtime="ollama",
+            temperature=0.0,
+            max_tokens=1000,
+        ),
+    )
+
+    result = EvaluationResult(
+        dataset_name="General Knowledge",
+        dataset_version="1.0.0",
+        task_results=[],
+        total_duration_seconds=5.0,
+        config=config,
+    )
+
+    assert result.config is config
+    assert result.config.generation.model == "qwen2.5-coder:7b"
+    assert result.config.judge.model == "llama3.1:8b"
