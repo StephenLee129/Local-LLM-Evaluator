@@ -10,7 +10,11 @@ from evaluation.models import (
     RubricCriterion,
     TestCase,
 )
-from evaluation.results import JudgeResult
+from evaluation.results import (
+    JudgeResult,
+    TestCaseResult,
+)
+from execution.models import ExecutionResult
 from runtimes.base import GenerationResult, InferenceRuntime
 
 
@@ -530,3 +534,99 @@ def test_parse_response_rejects_deterministic_tasks(
             '{"criterion_scores": []}',
             task,
         )
+
+def test_build_hybrid_prompt_includes_execution_summary(
+    judge,
+    hybrid_evaluation_task,
+):
+    execution_result = ExecutionResult(
+        stdout="",
+        stderr="",
+        exit_code=0,
+        duration_seconds=0.15,
+    )
+
+    test_case_results = [
+        TestCaseResult(
+            input=["overfitting"],
+            expected_output="Expected explanation.",
+            actual_output="Incorrect explanation.",
+            passed=False,
+        ),
+        TestCaseResult(
+            input=["underfitting"],
+            expected_output="Underfitting explanation.",
+            actual_output="Underfitting explanation.",
+            passed=True,
+        ),
+    ]
+
+    prompt = judge.build_prompt(
+        task=hybrid_evaluation_task,
+        generated_response="Generated implementation.",
+        execution_result=execution_result,
+        test_case_results=test_case_results,
+    )
+
+    assert '"exit_code": 0' in prompt
+    assert '"timed_out": false' in prompt
+    assert '"total_test_cases": 2' in prompt
+    assert '"passed_test_cases": 1' in prompt
+    assert '"expected_output": "Expected explanation."' in prompt
+    assert '"actual_output": "Incorrect explanation."' in prompt
+    assert "deterministic execution results as authoritative" in prompt
+
+
+def test_build_hybrid_prompt_includes_execution_errors(
+    judge,
+    hybrid_evaluation_task,
+):
+    prompt = judge.build_prompt(
+        task=hybrid_evaluation_task,
+        generated_response="Generated implementation.",
+        execution_error="SyntaxError: invalid syntax",
+        test_case_results=[
+            TestCaseResult(
+                input=["overfitting"],
+                expected_output="Expected explanation.",
+                actual_output=None,
+                passed=False,
+                error="Execution failed.",
+            )
+        ],
+    )
+
+    assert "SyntaxError: invalid syntax" in prompt
+    assert "Execution failed." in prompt
+    assert '"exit_code": null' in prompt
+    assert '"passed_test_cases": 0' in prompt
+
+
+def test_build_judge_only_prompt_does_not_include_execution_report(
+    judge,
+    evaluation_task,
+):
+    prompt = judge.build_prompt(
+        task=evaluation_task,
+        generated_response="Generated response.",
+    )
+
+    assert "Not applicable. This is a judge-only evaluation." in prompt
+    assert '"exit_code"' not in prompt
+    assert '"passed_test_cases"' not in prompt
+
+
+def test_build_hybrid_prompt_handles_missing_execution_evidence(
+    judge,
+    hybrid_evaluation_task,
+):
+    prompt = judge.build_prompt(
+        task=hybrid_evaluation_task,
+        generated_response="Generated implementation.",
+    )
+
+    assert '"exit_code": null' in prompt
+    assert '"timed_out": null' in prompt
+    assert '"total_test_cases": 0' in prompt
+    assert '"passed_test_cases": 0' in prompt
+    assert "execution evidence is unavailable" in prompt

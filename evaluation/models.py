@@ -224,6 +224,7 @@ class RubricCriterion:
     criterion: str
     description: str
     weight: float
+    requires_deterministic_evidence: bool = False
 
     def __post_init__(self) -> None:
         for field_name, value in {

@@ -838,6 +838,11 @@ def hybrid_runner(
         judge_config=judge_config,
     )
 
+@pytest.fixture
+def constrained_hybrid_task(hybrid_task):
+    hybrid_task.rubric[0].requires_deterministic_evidence = True
+    return hybrid_task
+
 def test_evaluates_hybrid_task_successfully(
     hybrid_runner,
     hybrid_dataset,
@@ -893,6 +898,194 @@ def test_evaluates_hybrid_task_successfully(
 
     assert "exactly one Python code block" in generation_request.prompt
     assert hybrid_response in judge_request.prompt
+
+def test_hybrid_partial_failure_constrains_correctness_score(
+    hybrid_runner,
+    constrained_hybrid_task,
+    hybrid_response,
+    runtime,
+    execution_backend,
+):
+    runtime.generate.return_value = GenerationResult(
+        output=hybrid_response,
+        total_duration_seconds=1.2,
+    )
+
+    execution_backend.execute.return_value.stdout = json.dumps([
+        {
+            "input": [1, 2],
+            "expected_output": 3,
+            "actual_output": 3,
+            "passed": True,
+            "error": None,
+        },
+        {
+            "input": [5, 7],
+            "expected_output": 12,
+            "actual_output": 11,
+            "passed": False,
+            "error": None,
+        },
+    ])
+
+    dataset = EvaluationDataset(
+        metadata=DatasetMetadata(
+            name="Hybrid Dataset",
+            description="Dataset for hybrid evaluation.",
+            version="1.0.0",
+        ),
+        tasks=[constrained_hybrid_task],
+    )
+
+    result = hybrid_runner.evaluate(dataset, model="generation-model")
+    judge_result = result.task_results[0].judge_result
+
+    assert judge_result is not None
+
+    scores = {
+        score.criterion: score
+        for score in judge_result.criterion_scores
+    }
+
+    assert scores["Correctness"].score == 3
+    assert "constrained this score from 5 to 3" in (
+        scores["Correctness"].explanation
+    )
+
+    assert scores["Explanation"].score == 4
+
+    assert judge_result.overall_score == pytest.approx(3.4)
+
+def test_hybrid_complete_failure_constrains_correctness_score(
+    hybrid_runner,
+    constrained_hybrid_task,
+    hybrid_response,
+    runtime,
+    execution_backend,
+):
+    runtime.generate.return_value = GenerationResult(
+        output=hybrid_response,
+        total_duration_seconds=1.2,
+    )
+
+    execution_backend.execute.return_value.stdout = json.dumps([
+        {
+            "input": [1, 2],
+            "expected_output": 3,
+            "actual_output": 0,
+            "passed": False,
+            "error": None,
+        },
+        {
+            "input": [5, 7],
+            "expected_output": 12,
+            "actual_output": 0,
+            "passed": False,
+            "error": None,
+        },
+    ])
+
+    dataset = EvaluationDataset(
+        metadata=DatasetMetadata(
+            name="Hybrid Dataset",
+            description="Dataset for hybrid evaluation.",
+            version="1.0.0",
+        ),
+        tasks=[constrained_hybrid_task],
+    )
+
+    result = hybrid_runner.evaluate(dataset, model="generation-model")
+    judge_result = result.task_results[0].judge_result
+
+    assert judge_result is not None
+
+    scores = {
+        score.criterion: score
+        for score in judge_result.criterion_scores
+    }
+
+    assert scores["Correctness"].score == 1
+    assert scores["Explanation"].score == 4
+
+    assert judge_result.overall_score == pytest.approx(2.2)
+
+def test_hybrid_execution_error_constrains_correctness_score(
+    hybrid_runner,
+    constrained_hybrid_task,
+    hybrid_response,
+    runtime,
+    execution_backend,
+):
+    runtime.generate.return_value = GenerationResult(
+        output=hybrid_response,
+        total_duration_seconds=1.2,
+    )
+
+    execution_backend.execute.side_effect = RuntimeError(
+        "Worker unavailable"
+    )
+
+    dataset = EvaluationDataset(
+        metadata=DatasetMetadata(
+            name="Hybrid Dataset",
+            description="Dataset for hybrid evaluation.",
+            version="1.0.0",
+        ),
+        tasks=[constrained_hybrid_task],
+    )
+
+    result = hybrid_runner.evaluate(dataset, model="generation-model")
+    task_result = result.task_results[0]
+
+    assert task_result.execution_error == "RuntimeError: Worker unavailable"
+
+    judge_result = task_result.judge_result
+    assert judge_result is not None
+
+    scores = {
+        score.criterion: score
+        for score in judge_result.criterion_scores
+    }
+
+    assert scores["Correctness"].score == 1
+    assert scores["Explanation"].score == 4
+
+    assert "Execution error:" in scores["Correctness"].explanation
+    assert judge_result.overall_score == pytest.approx(2.2)
+
+def test_hybrid_all_tests_passing_preserves_judge_scores(
+    hybrid_runner,
+    constrained_hybrid_task,
+    hybrid_response,
+    runtime,
+):
+    runtime.generate.return_value = GenerationResult(
+        output=hybrid_response,
+        total_duration_seconds=1.2,
+    )
+
+    dataset = EvaluationDataset(
+        metadata=DatasetMetadata(
+            name="Hybrid Dataset",
+            description="Dataset for hybrid evaluation.",
+            version="1.0.0",
+        ),
+        tasks=[constrained_hybrid_task],
+    )
+
+    result = hybrid_runner.evaluate(dataset, model="generation-model")
+    judge_result = result.task_results[0].judge_result
+
+    assert judge_result is not None
+    assert judge_result.overall_score == pytest.approx(4.6)
+
+    scores = {
+        score.criterion: score.score
+        for score in judge_result.criterion_scores
+    }
+
+    assert scores["Correctness"] == 5
+    assert scores["Explanation"] == 4
 
 def test_hybrid_task_preserves_execution_results_when_judge_fails(
     hybrid_runner,
@@ -1010,14 +1203,56 @@ def test_hybrid_task_reports_missing_python_code_block(
     execution_backend.execute.assert_not_called()
     judge_runtime.generate.assert_called_once()
 
-def test_extract_python_code_rejects_multiple_code_blocks():
+def test_extract_python_code_selects_matching_block():
     generated_response = (
         "Here is the implementation.\n\n"
         "```python\n"
         "def add(a, b):\n"
         "    return a + b\n"
         "```\n\n"
-        "Here is another implementation.\n\n"
+        "Here are some examples.\n\n"
+        "```python\n"
+        "print(add(1, 2))\n"
+        "```\n"
+    )
+
+    generated_code = EvaluationRunner._extract_python_code(
+        generated_response,
+        entry_point="add",
+    )
+
+    assert generated_code == (
+        "def add(a, b):\n"
+        "    return a + b"
+    )
+
+
+def test_extract_python_code_rejects_missing_entry_point():
+    generated_response = (
+        "```python\n"
+        "def subtract(a, b):\n"
+        "    return a - b\n"
+        "```\n"
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        EvaluationRunner._extract_python_code(
+            generated_response,
+            entry_point="add",
+        )
+
+    assert str(exc_info.value) == (
+        "No Python code block defining the expected entry point "
+        "'add' was found."
+    )
+
+
+def test_extract_python_code_rejects_ambiguous_matching_blocks():
+    generated_response = (
+        "```python\n"
+        "def add(a, b):\n"
+        "    return a + b\n"
+        "```\n"
         "```python\n"
         "def add(a, b):\n"
         "    return sum([a, b])\n"
@@ -1025,12 +1260,16 @@ def test_extract_python_code_rejects_multiple_code_blocks():
     )
 
     with pytest.raises(ValueError) as exc_info:
-        EvaluationRunner._extract_python_code(generated_response)
+        EvaluationRunner._extract_python_code(
+            generated_response,
+            entry_point="add",
+        )
 
     assert str(exc_info.value) == (
-        "Expected exactly one Python code block in the generated "
-        "response, found 2."
+        "Found 2 Python code blocks defining the expected entry point "
+        "'add'; expected exactly one."
     )
+
 
 def test_extract_python_code_rejects_empty_code_block():
     generated_response = (
@@ -1040,10 +1279,14 @@ def test_extract_python_code_rejects_empty_code_block():
     )
 
     with pytest.raises(ValueError) as exc_info:
-        EvaluationRunner._extract_python_code(generated_response)
+        EvaluationRunner._extract_python_code(
+            generated_response,
+            entry_point="add",
+        )
 
     assert str(exc_info.value) == (
-        "The generated Python code block is empty."
+        "No Python code block defining the expected entry point "
+        "'add' was found."
     )
 
 def test_deterministic_prompt_requests_function(runner, task):

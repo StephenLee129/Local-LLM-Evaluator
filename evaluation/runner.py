@@ -1,6 +1,7 @@
 import json
 import re
 import time
+import ast
 
 from evaluation.harness import build_test_harness
 from evaluation.judge import EvaluationJudge
@@ -12,7 +13,9 @@ from evaluation.models import (
     JudgeConfig,
 )
 from evaluation.results import (
+    CriterionScore,
     EvaluationResult,
+    JudgeResult,
     TaskEvaluationResult,
     TestCaseResult,
 )
@@ -24,6 +27,8 @@ from runtimes.base import (
     InferenceRuntime,
 )
 
+DETERMINISTIC_PARTIAL_FAILURE_SCORE_CAP = 3
+DETERMINISTIC_COMPLETE_FAILURE_SCORE_CAP = 1
 
 class EvaluationRunner:
     """Generate, execute, and evaluate model solutions against a dataset."""
@@ -59,6 +64,89 @@ class EvaluationRunner:
             )
             if judge_config is not None
             else None
+        )
+
+    def _apply_deterministic_score_constraints(
+        self,
+        task: EvaluationTask,
+        judge_result: JudgeResult,
+        test_case_results: list[TestCaseResult] | None,
+        execution_error: str | None,
+    ) -> JudgeResult:
+        """Constrain selected rubric scores using deterministic evidence."""
+
+        if not any(
+            criterion.requires_deterministic_evidence
+            for criterion in task.rubric
+        ):
+            return judge_result
+
+        if not test_case_results:
+            return judge_result
+
+        total_tests = len(test_case_results)
+        passed_tests = sum(
+            1 for result in test_case_results if result.passed
+        )
+
+        # No adjustment is necessary when every deterministic test passes.
+        if not execution_error and passed_tests == total_tests:
+            return judge_result
+
+        if execution_error or passed_tests == 0:
+            score_cap = DETERMINISTIC_COMPLETE_FAILURE_SCORE_CAP
+        else:
+            score_cap = DETERMINISTIC_PARTIAL_FAILURE_SCORE_CAP
+
+        if self.judge is not None:
+            score_cap = max(
+                self.judge.config.score_min,
+                min(score_cap, self.judge.config.score_max),
+            )
+
+        rubric_by_name = {
+            criterion.criterion: criterion
+            for criterion in task.rubric
+        }
+
+        adjusted_scores = []
+
+        for score in judge_result.criterion_scores:
+            criterion = rubric_by_name[score.criterion]
+
+            if criterion.requires_deterministic_evidence:
+                adjusted_score = min(score.score, score_cap)
+                explanation = score.explanation
+
+                if adjusted_score < score.score:
+                    explanation += (
+                        f" Deterministic evidence constrained this score "
+                        f"from {score.score} to {adjusted_score}: "
+                        f"{passed_tests}/{total_tests} tests passed."
+                    )
+
+                    if execution_error:
+                        explanation += f" Execution error: {execution_error}"
+
+                adjusted_scores.append(
+                    CriterionScore(
+                        criterion=score.criterion,
+                        score=adjusted_score,
+                        explanation=explanation,
+                    )
+                )
+            else:
+                adjusted_scores.append(score)
+
+        overall_score = sum(
+            rubric_by_name[score.criterion].weight * score.score
+            for score in adjusted_scores
+        )
+
+        return JudgeResult(
+            judge_model=judge_result.judge_model,
+            criterion_scores=adjusted_scores,
+            overall_score=overall_score,
         )
 
     def evaluate(
@@ -199,7 +287,10 @@ class EvaluationRunner:
         """Run deterministic tests and LLM judging independently."""
 
         try:
-            generated_code = self._extract_python_code(generated_response)
+            generated_code = self._extract_python_code(
+                generated_response=generated_response,
+                entry_point=task.entry_point,
+            )
 
             (
                 execution_result,
@@ -222,7 +313,18 @@ class EvaluationRunner:
         judge_result, judge_error = self._run_judge(
             task=task,
             generated_response=generated_response,
+            execution_result=execution_result,
+            test_case_results=test_case_results,
+            execution_error=execution_error,
         )
+
+        if judge_result is not None:
+            judge_result = self._apply_deterministic_score_constraints(
+                task=task,
+                judge_result=judge_result,
+                test_case_results=test_case_results,
+                execution_error=execution_error,
+            )
 
         return TaskEvaluationResult(
             task_id=task.task_id,
@@ -263,6 +365,9 @@ class EvaluationRunner:
         self,
         task: EvaluationTask,
         generated_response: str,
+        execution_result: ExecutionResult | None = None,
+        test_case_results: list[TestCaseResult] | None = None,
+        execution_error: str | None = None,
     ):
         """Run the configured judge and return its result or error."""
 
@@ -273,6 +378,9 @@ class EvaluationRunner:
             judge_result = self.judge.evaluate(
                 task=task,
                 generated_response=generated_response,
+                execution_result=execution_result,
+                test_case_results=test_case_results,
+                execution_error=execution_error,
             )
 
             return judge_result, None
@@ -365,8 +473,11 @@ class EvaluationRunner:
         return generated_code.strip()
 
     @staticmethod
-    def _extract_python_code(generated_response: str) -> str:
-        """Extract exactly one explicitly marked Python code block."""
+    def _extract_python_code(
+        generated_response: str,
+        entry_point: str,
+    ) -> str:
+        """Extract the Python code block defining the expected entry point."""
 
         code_blocks = re.findall(
             r"```python[ \t]*\r?\n(.*?)```",
@@ -374,18 +485,61 @@ class EvaluationRunner:
             flags=re.IGNORECASE | re.DOTALL,
         )
 
-        if len(code_blocks) != 1:
+        if not code_blocks:
             raise ValueError(
                 "Expected exactly one Python code block in the generated "
-                f"response, found {len(code_blocks)}."
+                "response, found 0."
             )
 
-        generated_code = code_blocks[0].strip()
+        matching_blocks = []
 
-        if not generated_code:
-            raise ValueError("The generated Python code block is empty.")
+        for code_block in code_blocks:
+            generated_code = code_block.strip()
 
-        return generated_code
+            if not generated_code:
+                continue
+
+            try:
+                syntax_tree = ast.parse(generated_code)
+            except SyntaxError:
+                # Preserve syntactically invalid implementations when their
+                # expected entry point is present. Execution will report the
+                # actual syntax error.
+                if re.search(
+                    rf"^(?:async\\s+def|def|class)\\s+"
+                    rf"{re.escape(entry_point)}\\b",
+                    generated_code,
+                    flags=re.MULTILINE,
+                ):
+                    matching_blocks.append(generated_code)
+
+                continue
+
+            defines_entry_point = any(
+                isinstance(
+                    node,
+                    (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef),
+                )
+                and node.name == entry_point
+                for node in syntax_tree.body
+            )
+
+            if defines_entry_point:
+                matching_blocks.append(generated_code)
+
+        if not matching_blocks:
+            raise ValueError(
+                f"No Python code block defining the expected entry point "
+                f"'{entry_point}' was found."
+            )
+
+        if len(matching_blocks) > 1:
+            raise ValueError(
+                f"Found {len(matching_blocks)} Python code blocks defining "
+                f"the expected entry point '{entry_point}'; expected exactly one."
+            )
+
+        return matching_blocks[0]
 
     @staticmethod
     def _build_prompt(task: EvaluationTask) -> str:
