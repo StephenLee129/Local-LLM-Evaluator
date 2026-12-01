@@ -20,7 +20,7 @@ DATASET_PATH = (
     Path(__file__).resolve().parents[1]
     / "evaluation"
     / "datasets"
-    / "python-basics"
+    / "python-intermediate"
 )
 
 

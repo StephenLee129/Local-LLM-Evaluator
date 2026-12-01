@@ -1,0 +1,7 @@
+name: python-intermediate
+description: >
+  Intermediate Python programming tasks covering search algorithms,
+  stacks, sorting, hash maps, sliding windows, array manipulation,
+  and two-pointer techniques. Tasks emphasize correctness across
+  edge cases, duplicate values, and non-trivial inputs.
+version: 1.0.0
