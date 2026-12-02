@@ -1316,7 +1316,13 @@ def test_hybrid_prompt_requests_function(hybrid_task):
     assert "Implement the function named `add`" in prompt
     assert "exactly one Python code block" in prompt
     assert "marked with ```python" in prompt
-    assert "explain your implementation" in prompt
+    assert "ONLY executable implementation code" in prompt
+    assert "Do not put explanations, prose, or explanatory comments inside the code block." in prompt
+    assert 'titled "Explanation"' in prompt
+    assert "expected time complexity" in prompt
+    assert "End the code block with the exact marker: ```" in prompt
+    assert "Never omit the closing code fence." in prompt
+    assert "Follow all specified edge cases and tie-breaking rules exactly." in prompt
 
 
 def test_hybrid_prompt_requests_class(class_operations_task):
@@ -1348,7 +1354,13 @@ def test_hybrid_prompt_requests_class(class_operations_task):
     assert "Implement the class named `LRUCache`" in prompt
     assert "exactly one Python code block" in prompt
     assert "marked with ```python" in prompt
-    assert "explain your implementation" in prompt
+    assert "ONLY executable implementation code" in prompt
+    assert "Do not put explanations, prose, or explanatory comments inside the code block." in prompt
+    assert 'titled "Explanation"' in prompt
+    assert "expected time complexity" in prompt
+    assert "End the code block with the exact marker: ```" in prompt
+    assert "Never omit the closing code fence." in prompt
+    assert "Follow all specified edge cases and tie-breaking rules exactly." in prompt
     assert "function named" not in prompt
 
 
@@ -1363,3 +1375,21 @@ def test_judge_prompt_does_not_require_implementation(
     assert "function named" not in prompt
     assert "class named" not in prompt
     assert "Python code block" not in prompt
+
+def test_extracts_python_code_without_closing_fence():
+    response = """```python
+class LRUCache:
+    def __init__(self, capacity: int):
+        self.capacity = capacity
+
+Explanation:
+Uses a cache to track entries.
+"""
+
+    result = EvaluationRunner._extract_python_code(
+        response,
+        "LRUCache",
+    )
+
+    assert "class LRUCache:" in result
+    assert "Explanation:" not in result

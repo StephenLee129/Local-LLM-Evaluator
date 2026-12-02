@@ -101,6 +101,11 @@ class EvaluationJudge:
 
         rubric_json = json.dumps(rubric, indent=2, ensure_ascii=False)
 
+        criterion_names = json.dumps(
+            [criterion.criterion for criterion in task.rubric],
+            ensure_ascii=False,
+        )
+
         execution_report = None
 
         if task.evaluation_strategy == "hybrid":
@@ -188,6 +193,10 @@ Generated response:
 
 Scoring requirements:
 - Score every rubric criterion independently.
+- You MUST use the exact criterion names from the Evaluation rubric.
+- Copy each criterion name verbatim, preserving spelling, capitalization, and spacing.
+- Do not rename, paraphrase, shorten, combine, or invent rubric criteria.
+- Return exactly one score for each criterion listed in the rubric, and no others.
 - Use an integer score from {self.config.score_min} to {self.config.score_max}, inclusive.
 - Consider each criterion's description when assigning its score.
 - Provide a concise explanation for every score.
@@ -203,20 +212,27 @@ Scoring requirements:
 - Never claim that a test passed when the execution report indicates otherwise.
 - If execution evidence is unavailable, explicitly account for that limitation in your explanations.
 
-Return only valid JSON using this exact structure:
+Exact rubric criterion names (copy these strings verbatim):
+{criterion_names}
+
+Return only valid JSON with this structure:
 {{
   "criterion_scores": [
     {{
-      "criterion": "Exact rubric criterion name",
+      "criterion": "EXACT STRING FROM THE LIST ABOVE",
       "score": 4,
       "explanation": "Explanation for the assigned score."
     }}
   ]
 }}
 
-Include exactly one score for every rubric criterion.
-Do not include an overall score. It will be calculated separately.
-Do not include Markdown code fences or additional text.
+Output requirements:
+- The criterion field must exactly match one of the supplied criterion names.
+- Do not use descriptions, task requirements, or implementation details as criterion names.
+- Include all supplied criterion names exactly once.
+- Do not add, rename, or omit criteria.
+- Do not include an overall score; it is calculated separately.
+- Do not include Markdown fences or additional text.
 """
 
     def parse_response(

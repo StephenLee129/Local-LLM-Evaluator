@@ -477,7 +477,7 @@ class EvaluationRunner:
         generated_response: str,
         entry_point: str,
     ) -> str:
-        """Extract the Python code block defining the expected entry point."""
+        """Extract Python code defining the expected entry point."""
 
         code_blocks = re.findall(
             r"```python[ \t]*\r?\n(.*?)```",
@@ -485,11 +485,40 @@ class EvaluationRunner:
             flags=re.IGNORECASE | re.DOTALL,
         )
 
+        # Fallback for responses with an opening Python fence but no closing
+        # fence, provided the model clearly starts a separate Explanation section.
         if not code_blocks:
-            raise ValueError(
-                "Expected exactly one Python code block in the generated "
-                "response, found 0."
+            opening_fences = list(
+                re.finditer(
+                    r"(?im)^```python[ \t]*\r?\n",
+                    generated_response,
+                )
             )
+
+            explanation_headings = list(
+                re.finditer(
+                    r"(?im)^Explanation:[ \t]*$",
+                    generated_response,
+                )
+            )
+
+            if len(opening_fences) != 1 or len(explanation_headings) != 1:
+                raise ValueError(
+                    "Expected exactly one Python code block in the generated "
+                    "response, found 0."
+                )
+
+            code_start = opening_fences[0].end()
+            explanation_start = explanation_headings[0].start()
+
+            if explanation_start <= code_start:
+                raise ValueError(
+                    "Explanation section must appear after the Python implementation."
+                )
+
+            code_blocks = [
+                generated_response[code_start:explanation_start]
+            ]
 
         matching_blocks = []
 
@@ -506,8 +535,8 @@ class EvaluationRunner:
                 # expected entry point is present. Execution will report the
                 # actual syntax error.
                 if re.search(
-                    rf"^(?:async\\s+def|def|class)\\s+"
-                    rf"{re.escape(entry_point)}\\b",
+                    rf"^(?:async\s+def|def|class)\s+"
+                    rf"{re.escape(entry_point)}\b",
                     generated_code,
                     flags=re.MULTILINE,
                 ):
@@ -576,10 +605,18 @@ Instructions:
 Requirements:
 - Implement the {implementation_type} named `{task.entry_point}`.
 - Include exactly one Python code block, marked with ```python.
-- Put the complete implementation inside that code block.
-- Do not put any implementation code outside the Python code block.
-- After the code block, explain your implementation and important decisions.
+- Start the code block with the exact marker: ```python
+- End the code block with the exact marker: ```
+- Never omit the closing code fence.
+- Put the complete, executable implementation inside the code block.
+- Do not put implementation code outside the code block.
+- The Python code block must contain ONLY executable implementation code.
+- Do not put explanations, prose, or explanatory comments inside the code block.
+- Immediately after the closing code fence, write a separate section titled "Explanation".
+- In that section, explain the data structures and important implementation decisions.
+- Include the expected time complexity of the required operations.
 - Do not include test cases or expected outputs.
+- Follow all specified edge cases and tie-breaking rules exactly.
 """
 
         return f"""You are an experienced Python programmer.
