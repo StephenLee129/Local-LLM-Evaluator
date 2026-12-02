@@ -230,7 +230,7 @@ def main(argv: list[str] | None = None) -> None:
 
     config = load_comparison_config(args.config)
 
-    project_root = Path(__file__).resolve().parents[1]
+    project_root = Path(__file__).resolve().parents[2]
 
     dataset_path = (
         project_root

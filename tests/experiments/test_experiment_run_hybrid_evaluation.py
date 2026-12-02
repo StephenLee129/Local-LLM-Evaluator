@@ -7,7 +7,7 @@ from evaluation.models import (
     RubricCriterion,
     TestCase,
 )
-from experiments.run_hybrid_evaluation import select_hybrid_tasks
+from experiments.hybrid_evaluation import select_hybrid_tasks
 
 
 @pytest.fixture

@@ -1,4 +1,3 @@
-import argparse
 from pathlib import Path
 
 from evaluation.dataset_loader import load_dataset
@@ -13,12 +12,6 @@ from runtimes.ollama import OllamaRuntime
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CONFIG_PATH = (
-    REPOSITORY_ROOT
-    / "examples"
-    / "hybrid-evaluation"
-    / "python-coding-gauntlet.yaml"
-)
 
 
 def select_hybrid_tasks(
@@ -182,23 +175,3 @@ def run_hybrid_evaluation(config_path: str | Path) -> Path:
     print(f"Saved results: {output_path}")
 
     return output_path
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Run hybrid LLM evaluations from a YAML configuration."
-    )
-
-    parser.add_argument(
-        "--config",
-        type=Path,
-        default=DEFAULT_CONFIG_PATH,
-        help="Path to the hybrid evaluation YAML configuration.",
-    )
-
-    args = parser.parse_args()
-    run_hybrid_evaluation(args.config)
-
-
-if __name__ == "__main__":
-    main()

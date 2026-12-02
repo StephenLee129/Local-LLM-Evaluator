@@ -10,7 +10,7 @@ from runtimes.ollama import OllamaRuntime
 MODEL = "qwen2.5-coder:7b"
 
 DATASET_PATH = (
-    Path(__file__).resolve().parents[1]
+    Path(__file__).resolve().parents[2]
     / "evaluation"
     / "datasets"
     / "python-basics"

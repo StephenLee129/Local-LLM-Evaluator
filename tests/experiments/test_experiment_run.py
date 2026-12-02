@@ -4,7 +4,7 @@ from experiments.benchmark import BenchmarkExperiment
 from experiments.factory import ExperimentFactory
 from experiments.models import ExperimentStatus
 from experiments.registry import ExperimentRegistry
-from experiments.run import create_registry, run_experiment_suite
+from experiments.suite_runner import create_registry, run_experiment_suite
 from runtimes.base import (
     GenerationRequest,
     GenerationResult,
