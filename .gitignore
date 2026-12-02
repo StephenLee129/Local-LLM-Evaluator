@@ -25,6 +25,3 @@ results/local/
 
 # Published benchmark results are intentionally tracked
 !results/published/
-
-# Published benchmark results are intentionally tracked
-!results/published/
