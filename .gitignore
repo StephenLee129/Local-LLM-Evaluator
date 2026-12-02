@@ -20,5 +20,11 @@ Thumbs.db
 # Benchmark output
 results/local/
 
+# Local RAG / vector store data
+/data/
+
+# Published benchmark results are intentionally tracked
+!results/published/
+
 # Published benchmark results are intentionally tracked
 !results/published/

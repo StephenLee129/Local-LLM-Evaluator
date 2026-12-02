@@ -231,7 +231,7 @@ The initial sample dataset uses fictional Asteria Space Research documents and e
 
 The following components are planned and have not yet been implemented:
 
-- Vector storage and Chroma integration.
+- Vector storage and Qdrant integration.
 - Multi-format document ingestion.
 - Reusable indexing and retrieval pipelines.
 - Native RAG generation.
@@ -864,7 +864,7 @@ Hardware monitoring and profiling are considered complete for the current featur
 **Vector storage**
 
 - [ ] Define a framework-independent vector store interface.
-- [ ] Implement Chroma vector storage.
+- [ ] Implement Qdrant vector storage.
 - [ ] Support adding embedded document chunks.
 - [ ] Support similarity search and collection management.
 - [ ] Preserve chunk IDs, document IDs, content, and source metadata.

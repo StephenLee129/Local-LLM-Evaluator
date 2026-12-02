@@ -23,7 +23,7 @@ experiments:
         model: nomic-embed-text
 
       vector_store:
-        provider: chroma
+        provider: qdrant
         collection_name: basic-rag
         persist_directory: data/vector_stores/basic-rag
 

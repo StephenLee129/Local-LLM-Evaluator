@@ -78,7 +78,7 @@ class RAGEmbeddingConfig:
 
 @dataclass
 class RAGVectorStoreConfig:
-    provider: str = "chroma"
+    provider: str = "qdrant"
     collection_name: str = "default"
     persist_directory: str = "data/vector_stores"
 

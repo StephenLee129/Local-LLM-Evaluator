@@ -29,7 +29,7 @@ def test_rag_config_uses_defaults():
     assert config.chunking.chunk_overlap == 50
     assert config.embeddings.provider == "ollama"
     assert config.embeddings.model == "nomic-embed-text"
-    assert config.vector_store.provider == "chroma"
+    assert config.vector_store.provider == "qdrant"
     assert config.retrieval.top_k == 5
     assert config.generation.temperature == 0.0
     assert config.generation.max_tokens == 300
@@ -55,7 +55,7 @@ def test_rag_config_accepts_custom_values():
             model="mxbai-embed-large",
         ),
         vector_store=RAGVectorStoreConfig(
-            provider="chroma",
+            provider="qdrant",
             collection_name="custom-collection",
             persist_directory="data/custom",
         ),

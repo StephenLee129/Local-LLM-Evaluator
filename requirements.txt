@@ -5,3 +5,4 @@ nvidia-ml-py
 PyYAML
 fastapi
 uvicorn
+qdrant-client
