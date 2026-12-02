@@ -6,3 +6,6 @@ PyYAML
 fastapi
 uvicorn
 qdrant-client
+PyMuPDF
+python-docx
+openpyxl

@@ -8,6 +8,7 @@ from rag.embeddings import (
     EmbeddingResult,
 )
 from rag.indexing.models import RAGIndexingResult
+from rag.ingestion.models import DocumentIngestionResult
 from rag.vector_stores import VectorStore
 
 
@@ -116,6 +117,22 @@ class RAGIndexer:
             embedding_duration_seconds=embedding_duration,
             total_duration_seconds=total_duration,
         )
+
+    def index_ingestion_result(
+        self,
+        ingestion_result: DocumentIngestionResult,
+    ) -> RAGIndexingResult:
+        """Index documents produced by a document ingestion loader."""
+
+        if not isinstance(
+            ingestion_result,
+            DocumentIngestionResult,
+        ):
+            raise TypeError(
+                "ingestion_result must be a DocumentIngestionResult."
+            )
+
+        return self.index_documents(ingestion_result.documents)
 
     @staticmethod
     def _validate_documents(

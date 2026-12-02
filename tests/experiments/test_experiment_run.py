@@ -5,6 +5,7 @@ from experiments.factory import ExperimentFactory
 from experiments.models import ExperimentStatus
 from experiments.registry import ExperimentRegistry
 from experiments.suite_runner import create_registry, run_experiment_suite
+from rag.experiments import RAGExperiment
 from runtimes.base import (
     GenerationRequest,
     GenerationResult,
@@ -50,10 +51,11 @@ experiments:
     return config_path
 
 
-def test_create_registry_registers_benchmark():
+def test_create_registry_registers_supported_experiments():
     registry = create_registry()
 
     assert registry.get("benchmark") is BenchmarkExperiment
+    assert registry.get("rag") is RAGExperiment
 
 
 def test_run_experiment_suite_executes_and_persists_results(tmp_path):

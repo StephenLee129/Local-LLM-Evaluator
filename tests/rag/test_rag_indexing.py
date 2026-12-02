@@ -1,5 +1,7 @@
 import pytest
 
+from docx import Document
+from openpyxl import Workbook
 from rag.chunking import FixedSizeChunker
 from rag.config import RAGChunkingConfig
 from rag.documents.models import RAGDocument
@@ -10,6 +12,12 @@ from rag.embeddings import (
     EmbeddingResult,
 )
 from rag.indexing import RAGIndexer, RAGIndexingResult
+from rag.ingestion import (
+    CSVFileLoader,
+    DOCXFileLoader,
+    ExcelFileLoader,
+)
+from rag.ingestion.models import DocumentIngestionResult
 from rag.vector_stores import VectorStore, VectorStoreError
 
 
@@ -240,3 +248,99 @@ def test_index_documents_stops_when_vector_store_fails():
 
     assert len(provider.requests) == 1
     assert store.upserts == []
+
+def test_index_ingestion_result_indexes_ingested_documents():
+    indexer, provider, store = create_indexer()
+
+    documents = create_documents()
+
+    ingestion_result = DocumentIngestionResult(
+        source_path="/documents/sample.txt",
+        source_format="text/plain",
+        documents=documents,
+    )
+
+    result = indexer.index_ingestion_result(ingestion_result)
+
+    assert isinstance(result, RAGIndexingResult)
+    assert result.document_count == 2
+    assert result.chunk_count == 4
+    assert result.batch_count == 1
+
+    assert len(provider.requests) == 1
+    assert len(store.upserts) == 1
+
+
+def test_index_ingestion_result_reuses_document_validation():
+    indexer, _, store = create_indexer()
+
+    ingestion_result = DocumentIngestionResult(
+        source_path="/documents/sample.txt",
+        source_format="text/plain",
+        documents=[
+            RAGDocument("duplicate", "First document."),
+            RAGDocument("duplicate", "Second document."),
+        ],
+    )
+
+    with pytest.raises(ValueError, match="unique"):
+        indexer.index_ingestion_result(ingestion_result)
+
+    assert store.upserts == []
+
+def test_index_ingestion_result_rejects_invalid_input():
+    indexer, _, _ = create_indexer()
+
+    with pytest.raises(TypeError, match="DocumentIngestionResult"):
+        indexer.index_ingestion_result(create_documents())
+
+@pytest.mark.parametrize(
+    "file_type",
+    ["docx", "csv", "xlsx"],
+)
+def test_index_ingestion_result_from_document_loaders(
+    file_type,
+    tmp_path,
+):
+    if file_type == "docx":
+        source_path = tmp_path / "employees.docx"
+
+        document = Document()
+        document.add_paragraph("Alice is an engineer.")
+        document.save(source_path)
+
+        loader = DOCXFileLoader()
+
+    elif file_type == "csv":
+        source_path = tmp_path / "employees.csv"
+        source_path.write_text(
+            "Name,Role\nAlice,Engineer\n",
+            encoding="utf-8",
+        )
+
+        loader = CSVFileLoader()
+
+    else:
+        source_path = tmp_path / "employees.xlsx"
+
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.title = "Employees"
+        worksheet.append(["Name", "Role"])
+        worksheet.append(["Alice", "Engineer"])
+        workbook.save(source_path)
+        workbook.close()
+
+        loader = ExcelFileLoader()
+
+    indexer, provider, store = create_indexer()
+
+    ingestion_result = loader.load(source_path)
+    indexing_result = indexer.index_ingestion_result(ingestion_result)
+
+    assert indexing_result.document_count == ingestion_result.document_count
+    assert indexing_result.chunk_count > 0
+    assert indexing_result.batch_count > 0
+
+    assert len(provider.requests) > 0
+    assert len(store.upserts) > 0

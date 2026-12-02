@@ -31,6 +31,10 @@ class VectorStore(ABC):
         """Retrieve the most relevant chunks for an embedding."""
         pass
 
+    def close(self) -> None:
+        """Release resources held by the vector store, if any."""
+        pass
+
 
 class VectorStoreError(Exception):
     """Represents an error encountered during vector storage or retrieval."""

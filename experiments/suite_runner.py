@@ -7,6 +7,7 @@ from experiments.models import ExperimentSuiteResult
 from experiments.orchestrator import ExperimentOrchestrator
 from experiments.persistence import save_suite_result
 from experiments.registry import ExperimentRegistry
+from rag.experiments import RAGExperiment
 
 
 def create_registry() -> ExperimentRegistry:
@@ -14,6 +15,7 @@ def create_registry() -> ExperimentRegistry:
 
     registry = ExperimentRegistry()
     registry.register("benchmark", BenchmarkExperiment)
+    registry.register("rag", RAGExperiment)
 
     return registry
 

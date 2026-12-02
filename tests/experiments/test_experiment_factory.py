@@ -5,6 +5,8 @@ from experiments.benchmark import BenchmarkExperiment
 from experiments.benchmark_config import BenchmarkExperimentConfig
 from experiments.factory import ExperimentFactory
 from experiments.models import ExperimentDefinition
+from rag.config import RAGExperimentConfig
+from rag.experiments import RAGExperiment
 from runtimes.base import (
     GenerationRequest,
     GenerationResult,
@@ -172,4 +174,93 @@ def test_rejects_invalid_benchmark_configuration():
             BenchmarkExperiment,
             definition,
             "qwen2.5-coder:7b",
+        )
+
+def create_rag_definition(
+    config: dict | None = None,
+) -> ExperimentDefinition:
+    return ExperimentDefinition(
+        experiment_type="rag",
+        config=config
+        or {
+            "implementation": {
+                "framework": "native",
+            },
+            "dataset": {
+                "documents_path": "examples/rag/basic-rag/documents.jsonl",
+                "queries_path": "examples/rag/basic-rag/queries.jsonl",
+            },
+            "chunking": {
+                "strategy": "fixed_size",
+                "chunk_size": 500,
+                "chunk_overlap": 50,
+            },
+            "embeddings": {
+                "provider": "ollama",
+                "model": "nomic-embed-text",
+            },
+            "vector_store": {
+                "provider": "qdrant",
+                "collection_name": "test-rag",
+                "persist_directory": "data/test-rag",
+            },
+            "retrieval": {
+                "top_k": 3,
+            },
+            "generation": {
+                "temperature": 0.0,
+                "max_tokens": 300,
+            },
+            "evaluation": {
+                "metrics": ["recall_at_k", "reciprocal_rank"],
+            },
+        },
+    )
+
+
+def test_creates_rag_experiment_from_configuration():
+    factory = ExperimentFactory()
+    definition = create_rag_definition()
+
+    experiment = factory(
+        RAGExperiment,
+        definition,
+        "qwen2.5:7b",
+    )
+
+    assert isinstance(experiment, RAGExperiment)
+    assert experiment._model == "qwen2.5:7b"
+    assert isinstance(experiment._config, RAGExperimentConfig)
+    assert experiment._config.embeddings.model == "nomic-embed-text"
+    assert experiment._config.vector_store.provider == "qdrant"
+    assert experiment._config.retrieval.top_k == 3
+
+
+def test_rejects_incompatible_rag_experiment_class():
+    factory = ExperimentFactory()
+
+    with pytest.raises(ValueError, match="must inherit from RAGExperiment"):
+        factory(
+            OtherExperiment,
+            create_rag_definition(),
+            "qwen2.5:7b",
+        )
+
+
+def test_rejects_invalid_rag_configuration():
+    factory = ExperimentFactory()
+
+    definition = create_rag_definition({
+        "embeddings": {
+            "provider": "ollama",
+            "model": "nomic-embed-text",
+            "unexpected_option": True,
+        },
+    })
+
+    with pytest.raises(TypeError):
+        factory(
+            RAGExperiment,
+            definition,
+            "qwen2.5:7b",
         )
