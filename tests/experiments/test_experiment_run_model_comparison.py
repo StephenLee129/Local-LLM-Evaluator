@@ -2,7 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, call
 
-import experiments.run_model_comparison as comparison_module
+import scripts.evaluation.run_model_comparison as comparison_module
 
 
 def test_main_uses_config_to_run_and_save_comparison(monkeypatch):
@@ -95,7 +95,7 @@ def test_main_uses_config_to_run_and_save_comparison(monkeypatch):
 
     comparison_module.main([str(config_path)])
 
-    project_root = Path(comparison_module.__file__).resolve().parents[1]
+    project_root = Path(comparison_module.__file__).resolve().parents[2]
     expected_dataset_path = (
         project_root
         / "evaluation"

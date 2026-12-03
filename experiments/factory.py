@@ -5,6 +5,8 @@ from experiments.base import Experiment
 from experiments.benchmark import BenchmarkExperiment
 from experiments.benchmark_config import BenchmarkExperimentConfig
 from experiments.models import ExperimentDefinition
+from rag.config import RAGExperimentConfig
+from rag.experiments import RAGExperiment
 from runtimes.base import InferenceRuntime
 from runtimes.ollama import OllamaRuntime
 
@@ -43,6 +45,20 @@ class ExperimentFactory:
                 model=model,
                 config=config,
                 runtime=runtime,
+            )
+
+        if definition.experiment_type == "rag":
+            if not issubclass(experiment_class, RAGExperiment):
+                raise ValueError(
+                    "The registered experiment class for 'rag' "
+                    "must inherit from RAGExperiment."
+                )
+
+            config = RAGExperimentConfig.from_dict(definition.config)
+
+            return experiment_class(
+                config=config,
+                model=model,
             )
 
         raise ValueError(

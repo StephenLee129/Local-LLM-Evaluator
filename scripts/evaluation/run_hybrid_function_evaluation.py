@@ -14,7 +14,7 @@ GENERATION_MAX_TOKENS = 1000
 JUDGE_MAX_TOKENS = 700
 
 DATASET_PATH = (
-    Path(__file__).resolve().parents[1]
+    Path(__file__).resolve().parents[2]
     / "evaluation"
     / "datasets"
     / "python-coding-gauntlet"

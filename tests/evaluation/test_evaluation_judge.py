@@ -630,3 +630,18 @@ def test_build_hybrid_prompt_handles_missing_execution_evidence(
     assert '"total_test_cases": 0' in prompt
     assert '"passed_test_cases": 0' in prompt
     assert "execution evidence is unavailable" in prompt
+
+def test_build_prompt_requires_exact_rubric_criterion_names(
+    judge,
+    evaluation_task,
+):
+    prompt = judge.build_prompt(
+        evaluation_task,
+        "Generated response.",
+    )
+
+    assert "MUST use the exact criterion names" in prompt
+    assert "Copy each criterion name verbatim" in prompt
+    assert "Do not rename, paraphrase, shorten, combine, or invent" in prompt
+    assert "Include all supplied criterion names exactly once" in prompt
+    assert '["Accuracy", "Clarity", "Completeness"]' in prompt
