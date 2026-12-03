@@ -215,6 +215,37 @@ def test_generation_config_allows_none_max_tokens():
 
     assert config.max_tokens is None
 
+def test_generation_config_uses_default_provider_and_model():
+    config = RAGGenerationConfig()
+
+    assert config.provider == "ollama"
+    assert config.model == "qwen2.5:7b"
+
+
+def test_generation_config_accepts_custom_provider_and_model():
+    config = RAGGenerationConfig(
+        provider="custom",
+        model="custom-model",
+    )
+
+    assert config.provider == "custom"
+    assert config.model == "custom-model"
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    ["provider", "model"],
+)
+@pytest.mark.parametrize(
+    "value",
+    ["", "   ", None, 123],
+)
+def test_generation_config_rejects_invalid_provider_and_model(
+    field_name,
+    value,
+):
+    with pytest.raises(ValueError):
+        RAGGenerationConfig(**{field_name: value})
 
 @pytest.mark.parametrize(
     "metrics",

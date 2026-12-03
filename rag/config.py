@@ -107,10 +107,21 @@ class RAGRetrievalConfig:
 
 @dataclass
 class RAGGenerationConfig:
+    provider: str = "ollama"
+    model: str = "qwen2.5:7b"
     temperature: float = 0.0
     max_tokens: int | None = 300
 
     def __post_init__(self) -> None:
+        _validate_nonempty_string(
+            self.provider,
+            "generation provider",
+        )
+        _validate_nonempty_string(
+            self.model,
+            "generation model",
+        )
+
         if (
             not isinstance(self.temperature, (int, float))
             or isinstance(self.temperature, bool)

@@ -2,6 +2,7 @@ import math
 from dataclasses import dataclass
 
 from rag.evaluation.models import RAGEvaluationResult
+from rag.generation.models import RAGGenerationResult
 from rag.indexing.models import RAGIndexingResult
 from rag.retrieval.models import RAGRetrievalResult
 
@@ -14,6 +15,7 @@ class RAGExperimentResult:
     retrieval_results: dict[str, RAGRetrievalResult]
     evaluation_result: RAGEvaluationResult
     duration_seconds: float
+    generation_results: dict[str, RAGGenerationResult] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.indexing_result, RAGIndexingResult):
@@ -41,6 +43,25 @@ class RAGExperimentResult:
                 raise TypeError(
                     "Every retrieval result must be a RAGRetrievalResult."
                 )
+
+        if self.generation_results is not None:
+            if not isinstance(self.generation_results, dict):
+                raise TypeError(
+                    "generation_results must be a dictionary or None."
+                )
+
+            if set(self.generation_results) != set(self.retrieval_results):
+                raise ValueError(
+                    "Generation result query IDs must match retrieval "
+                    "result query IDs."
+                )
+
+            for query_id, result in self.generation_results.items():
+                if not isinstance(result, RAGGenerationResult):
+                    raise TypeError(
+                        "Every generation result must be a "
+                        "RAGGenerationResult."
+                    )
 
         if not isinstance(
             self.evaluation_result,

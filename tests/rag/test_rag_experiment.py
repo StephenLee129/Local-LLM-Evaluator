@@ -1,5 +1,5 @@
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -19,6 +19,10 @@ from rag.evaluation.models import (
     RAGQueryEvaluationResult,
 )
 from rag.experiments import RAGExperiment
+from rag.generation.models import (
+    GenerationResult,
+    RAGGenerationResult,
+)
 from rag.indexing.models import RAGIndexingResult
 from rag.retrieval.models import RAGRetrievalResult
 
@@ -102,6 +106,25 @@ def make_retrieval_result(question: str) -> RAGRetrievalResult:
     )
 
 
+def make_generation_result(
+    query: str,
+    retrieval_result: RAGRetrievalResult,
+) -> RAGGenerationResult:
+    generation_result = GenerationResult(
+        text=f"Generated answer for: {query}",
+        total_duration_seconds=0.2,
+        generated_tokens=20,
+    )
+
+    return RAGGenerationResult(
+        query=query,
+        answer=generation_result.text,
+        retrieval_result=retrieval_result,
+        generation_result=generation_result,
+        total_duration_seconds=0.3,
+    )
+
+
 def make_evaluation_result() -> RAGEvaluationResult:
     return RAGEvaluationResult(
         query_results=[
@@ -139,11 +162,18 @@ def configure_pipeline_mocks(
         patch.object(experiment_module, "RAGIndexer"),
         patch.object(experiment_module, "RAGRetriever"),
         patch.object(experiment_module, "RAGEvaluator"),
+        patch.object(experiment_module, "RAGGenerator"),
     ]
 
     mocks = [item.start() for item in patches]
 
-    indexer_class, retriever_class, evaluator_class = mocks[1:]
+    (
+        _,
+        indexer_class,
+        retriever_class,
+        evaluator_class,
+        generator_class,
+    ) = mocks
 
     indexer_class.return_value.index_documents.return_value = indexing_result
 
@@ -156,6 +186,13 @@ def configure_pipeline_mocks(
     )
 
     evaluator_class.return_value.evaluate.return_value = evaluation_result
+
+    generator_class.return_value.generate_from_retrieval.side_effect = (
+        lambda query, retrieval_result: make_generation_result(
+            query,
+            retrieval_result,
+        )
+    )
 
     return patches, mocks
 
@@ -178,6 +215,7 @@ def test_rag_experiment_runs_complete_pipeline():
     evaluation_result = make_evaluation_result()
     vector_store = FakeVectorStore()
     embedding_provider = object()
+    generation_provider = object()
 
     patches, mocks = configure_pipeline_mocks(
         dataset,
@@ -197,11 +235,18 @@ def test_rag_experiment_runs_complete_pipeline():
                 model="unused-generation-model",
                 embedding_provider_factory=lambda: embedding_provider,
                 vector_store_factory=lambda _: vector_store,
+                generation_provider_factory=lambda: generation_provider,
             )
 
             result = experiment.run()
 
-        load_dataset, indexer_class, retriever_class, evaluator_class = mocks
+        (
+            load_dataset,
+            indexer_class,
+            retriever_class,
+            evaluator_class,
+            generator_class,
+        ) = mocks
 
         load_dataset.assert_called_once_with(
             documents_path=Path("documents.jsonl"),
@@ -221,6 +266,21 @@ def test_rag_experiment_runs_complete_pipeline():
         assert retriever_class.call_count == 1
         assert retriever_class.return_value.retrieve.call_count == 2
 
+        generator_class.assert_called_once_with(
+            retriever=retriever_class.return_value,
+            generation_provider=generation_provider,
+            generation_config=config.generation,
+        )
+
+        generator = generator_class.return_value
+        assert generator.generate_from_retrieval.call_count == 2
+
+        for query in dataset.queries:
+            generator.generate_from_retrieval.assert_any_call(
+                query=query.question,
+                retrieval_result=retrieval_results[query.query_id],
+            )
+
         evaluator_class.return_value.evaluate.assert_called_once_with(
             dataset=dataset,
             retrieval_results=retrieval_results,
@@ -230,6 +290,21 @@ def test_rag_experiment_runs_complete_pipeline():
         assert result.retrieval_results == retrieval_results
         assert result.evaluation_result is evaluation_result
         assert result.duration_seconds == 2.5
+
+        assert result.generation_results is not None
+        assert set(result.generation_results) == {"query-1", "query-2"}
+
+        for query in dataset.queries:
+            generation_result = result.generation_results[query.query_id]
+
+            assert generation_result.query == query.question
+            assert generation_result.answer == (
+                f"Generated answer for: {query.question}"
+            )
+            assert (
+                generation_result.retrieval_result
+                is retrieval_results[query.query_id]
+            )
 
         assert result.document_count == 1
         assert result.chunk_count == 1
@@ -275,6 +350,7 @@ def test_rag_experiment_uses_unique_vector_store_paths_per_run():
             config=config,
             embedding_provider_factory=object,
             vector_store_factory=create_vector_store,
+            generation_provider_factory=object,
         )
 
         experiment.run()
@@ -326,6 +402,7 @@ def test_rag_experiment_closes_vector_store_when_indexing_fails():
             config=config,
             embedding_provider_factory=object,
             vector_store_factory=lambda _: vector_store,
+            generation_provider_factory=object,
         )
 
         with pytest.raises(
@@ -363,6 +440,11 @@ def test_rag_experiment_closes_vector_store_when_indexing_fails():
             "other-store",
             "Only the 'qdrant' vector store",
         ),
+        (
+            "generation",
+            "other-provider",
+            "Only the 'ollama' generation provider",
+        ),
     ],
 )
 def test_rag_experiment_rejects_unsupported_configuration(
@@ -380,6 +462,8 @@ def test_rag_experiment_rejects_unsupported_configuration(
         config.embeddings.provider = value
     elif field == "vector_store":
         config.vector_store.provider = value
+    elif field == "generation":
+        config.generation.provider = value
 
     experiment = RAGExperiment(config)
 

@@ -13,17 +13,23 @@ from rag.documents.loader import load_rag_dataset
 from rag.embeddings import EmbeddingProvider, OllamaEmbeddingProvider
 from rag.evaluation import RAGEvaluator
 from rag.experiments.models import RAGExperimentResult
+from rag.generation import (
+    GenerationProvider,
+    OllamaGenerationProvider,
+    RAGGenerator,
+)
 from rag.indexing import RAGIndexer
 from rag.retrieval import RAGRetriever
 from rag.vector_stores import QdrantVectorStore, VectorStore
 
 
 EmbeddingProviderFactory = Callable[[], EmbeddingProvider]
+GenerationProviderFactory = Callable[[], GenerationProvider]
 VectorStoreFactory = Callable[[RAGVectorStoreConfig], VectorStore]
 
 
 class RAGExperiment(Experiment[RAGExperimentResult]):
-    """Runs a complete RAG retrieval and evaluation experiment."""
+    """Runs a complete RAG retrieval, generation, and evaluation experiment."""
 
     def __init__(
         self,
@@ -31,6 +37,7 @@ class RAGExperiment(Experiment[RAGExperimentResult]):
         model: str | None = None,
         embedding_provider_factory: EmbeddingProviderFactory | None = None,
         vector_store_factory: VectorStoreFactory | None = None,
+        generation_provider_factory: GenerationProviderFactory | None = None,
     ) -> None:
         if not isinstance(config, RAGExperimentConfig):
             raise TypeError(
@@ -47,13 +54,16 @@ class RAGExperiment(Experiment[RAGExperimentResult]):
         self._vector_store_factory = (
             vector_store_factory or QdrantVectorStore
         )
+        self._generation_provider_factory = (
+            generation_provider_factory or OllamaGenerationProvider
+        )
 
     @property
     def experiment_type(self) -> str:
         return "rag"
 
     def run(self) -> RAGExperimentResult:
-        """Index documents, retrieve evaluation queries, and evaluate."""
+        """Index documents, retrieve queries, generate answers, and evaluate."""
 
         start_time = perf_counter()
 
@@ -65,6 +75,7 @@ class RAGExperiment(Experiment[RAGExperimentResult]):
         )
 
         embedding_provider = self._embedding_provider_factory()
+        generation_provider = self._generation_provider_factory()
         chunker = FixedSizeChunker(self._config.chunking)
 
         # Give each execution its own local Qdrant database and collection.
@@ -104,6 +115,20 @@ class RAGExperiment(Experiment[RAGExperimentResult]):
                 for query in dataset.queries
             }
 
+            generator = RAGGenerator(
+                retriever=retriever,
+                generation_provider=generation_provider,
+                generation_config=self._config.generation,
+            )
+
+            generation_results = {
+                query.query_id: generator.generate_from_retrieval(
+                    query=query.question,
+                    retrieval_result=retrieval_results[query.query_id],
+                )
+                for query in dataset.queries
+            }
+
             evaluation_result = RAGEvaluator().evaluate(
                 dataset=dataset,
                 retrieval_results=retrieval_results,
@@ -114,6 +139,7 @@ class RAGExperiment(Experiment[RAGExperimentResult]):
                 retrieval_results=retrieval_results,
                 evaluation_result=evaluation_result,
                 duration_seconds=perf_counter() - start_time,
+                generation_results=generation_results,
             )
 
         finally:
@@ -138,4 +164,9 @@ class RAGExperiment(Experiment[RAGExperimentResult]):
         if self._config.vector_store.provider != "qdrant":
             raise ValueError(
                 "Only the 'qdrant' vector store is currently supported."
+            )
+
+        if self._config.generation.provider != "ollama":
+            raise ValueError(
+                "Only the 'ollama' generation provider is currently supported."
             )
