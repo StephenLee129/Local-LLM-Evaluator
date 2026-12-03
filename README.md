@@ -60,7 +60,7 @@ Experiments currently execute sequentially. This avoids concurrent workloads con
 
 Quality evaluation uses a separate workflow from performance benchmarking.
 
-The evaluator currently supports three evaluation strategies:
+The evaluator supports three evaluation strategies:
 
 | Strategy | Purpose |
 |---|---|
@@ -129,15 +129,15 @@ Only flagged rubric criteria are constrained. Qualitative criteria remain unchan
 
 This approach reduces the impact of judge hallucinations and inconsistent assessments when execution results directly contradict a claimed implementation's correctness.
 
-### RAG Workload (Work in Progress)
+### Retrieval-Augmented Generation (RAG)
 
-The evaluator is being extended to support Retrieval-Augmented Generation (RAG) as a first-class workload.
+RAG is implemented as a first-class workload in the evaluator.
 
 The goal is to evaluate complete RAG pipelines while independently measuring the effects of document ingestion, chunking, embedding models, vector stores, retrieval configurations, generation models, and implementation frameworks.
 
-RAG is treated as a workload rather than a standalone application. The same datasets and evaluation criteria should be reusable across different implementations, including native Python, LangChain, and LangGraph.
+RAG is treated as a workload rather than a standalone application. The same datasets and evaluation criteria are intended to be reusable across different implementations, including native Python, LangChain, and LangGraph. The current implementation focuses on a native Python pipeline.
 
-#### Planned RAG Pipeline
+#### Implemented RAG Pipeline
 
 The RAG workflow is divided into three major stages.
 
@@ -150,75 +150,75 @@ The RAG workflow is divided into three major stages.
 5. Generate embeddings using a configurable embedding provider.
 6. Store embeddings, chunk content, and source metadata in a vector store.
 
-Indexing will be separate from query execution so that a dataset can be indexed once and reused across multiple model and configuration comparisons.
+The current implementation supports local Qdrant storage. Indexing and retrieval are separate components, although experiment runs currently create their own collections and persistence directories rather than reusing a shared index across runs.
 
 **2. Retrieval and generation**
 
 1. Convert evaluation queries into embeddings.
-2. Retrieve the most relevant document chunks.
-3. Construct prompts using the retrieved context.
-4. Generate answers through the existing inference runtime abstraction.
-5. Preserve retrieval results, source references, generation metrics, and outputs.
+2. Retrieve relevant document chunks using vector similarity search.
+3. Preserve retrieval scores and source metadata.
+4. Construct prompts using retrieved context.
+5. Generate answers through a configurable generation provider.
+6. Preserve retrieval results, generation metrics, and outputs.
+
+The generator can consume an existing retrieval result, avoiding a second retrieval operation within the same experiment.
 
 **3. Evaluation**
 
-- Measure retrieval quality independently from answer quality.
-- Capture retrieval and generation latency.
-- Track token usage and hardware resource consumption.
-- Preserve retrieved chunks, source document references, and generated answers for analysis.
+- Measure retrieval quality independently from answer generation.
+- Capture retrieval and generation results.
+- Preserve retrieved chunks and source document references.
+- Record generation performance and token-related metrics where available.
+
+The current `RAGEvaluator` focuses on retrieval quality. Generation outputs are captured, but answer-quality evaluation—including faithfulness, answer relevance, and context relevance—is not yet implemented.
 
 #### Document Format Support
 
-The existing JSONL dataset format will remain supported. File-backed documents will be added through a dedicated ingestion layer.
+The ingestion layer supports multiple source formats:
 
-Planned formats, in priority order:
-
-| Format | Planned extraction |
+| Format | Extraction |
 |---|---|
 | TXT | Plain-text extraction |
-| Markdown | Text extraction with heading and section structure |
-| PDF | Page-aware text extraction |
-| DOCX | Paragraph, heading, and table extraction |
-| CSV | Row-aware tabular extraction |
-| XLSX | Worksheet-, header-, and row-aware extraction |
+| Markdown | Text extraction |
+| PDF | Text extraction |
+| DOCX | Document text extraction |
+| CSV | Tabular extraction |
+| XLSX | Spreadsheet extraction |
 
-All format-specific extractors will produce the same canonical `RAGDocument` representation. Downstream chunking, embedding, storage, and retrieval components should not need to know the original file format.
+Format-specific extractors produce the same canonical `RAGDocument` representation. Downstream chunking, embedding, storage, and retrieval components do not need to depend on the original file format.
 
-Source metadata should be preserved where applicable, including filenames, page numbers, headings, worksheet names, and row numbers.
+Source metadata is preserved where applicable. OCR for scanned PDFs and image-heavy document extraction remain possible future extensions.
 
-For tabular sources, extraction and chunking should preserve column names and row relationships rather than flattening tables into unstructured text. OCR for scanned PDFs and image-heavy document extraction are possible future extensions.
+#### RAG Components
 
-#### RAG Components and Design Principles
+The implemented RAG architecture includes:
 
-The planned RAG architecture includes:
-
-- **Document models and loaders:** Represent and validate documents, queries, and datasets.
+- **Configuration:** RAG experiment, dataset, chunking, embedding, vector-store, retrieval, and generation settings.
+- **Document models and loaders:** Represent and validate documents, queries, datasets, and chunks.
 - **Ingestion:** Extract content from supported file formats into canonical documents.
-- **Chunking:** Split documents into passages while preserving source relationships and metadata.
+- **Chunking:** Split documents into passages with configurable overlap.
 - **Embedding providers:** Generate vectors independently of generation runtimes.
 - **Vector stores:** Persist vectors and support similarity search behind a provider-independent interface.
-- **Indexing:** Coordinate ingestion, chunking, embedding, and storage as a reusable operation.
+- **Indexing:** Coordinate document ingestion, chunking, embedding, and storage.
 - **Retrieval:** Embed queries and return relevant chunks with scores and source metadata.
-- **Generation:** Construct context-aware prompts and call the configured inference runtime.
-- **Evaluation:** Measure retrieval and answer quality independently.
-- **Implementations:** Allow the same workload to be executed using native Python, LangChain, or LangGraph.
+- **Generation:** Construct context-aware prompts and call the configured generation provider.
+- **Evaluation:** Measure retrieval quality independently from answer generation.
+- **Experiment integration:** Execute RAG workloads through the generic experiment architecture.
 
-The implementation will follow these principles:
+#### RAG Design Principles
 
-- **Provider independence:** Embedding providers, vector stores, and generation runtimes should be independently replaceable.
+- **Provider independence:** Embedding providers, vector stores, and generation providers should be independently replaceable.
 - **Framework independence:** RAG is the workload; native Python, LangChain, and LangGraph are alternative implementations.
 - **Reusable indexing:** Index creation should be independent of individual query runs and generation model comparisons.
-- **Source traceability:** Retrieved chunks must retain references to their original documents and source locations.
-- **Separation of concerns:** Extraction, chunking, embeddings, storage, retrieval, generation, and evaluation should remain independently testable.
-- **Local-first execution:** Initial implementations should use local models and infrastructure without requiring paid APIs.
+- **Source traceability:** Retrieved chunks retain references to their original documents and source metadata.
+- **Separation of concerns:** Extraction, chunking, embeddings, storage, retrieval, generation, and evaluation remain independently testable.
+- **Local-first execution:** Initial implementations use local models and infrastructure without requiring paid APIs.
 
 #### Current RAG Implementation Status
 
-The initial RAG foundation and embedding infrastructure have been implemented.
+**Implemented:**
 
-**Completed:**
-
-- [x] RAG experiment configuration models.
+- [x] RAG configuration models.
 - [x] Document, query, dataset, and chunk data models.
 - [x] JSONL document and query loading with validation.
 - [x] Fixed-size character-based chunking with configurable overlap.
@@ -226,18 +226,36 @@ The initial RAG foundation and embedding infrastructure have been implemented.
 - [x] Ollama embedding provider.
 - [x] Batch embedding generation and embedding response validation.
 - [x] Local embedding verification using `nomic-embed-text`.
+- [x] Qdrant vector store abstraction and local persistence.
+- [x] Vector collection management and similarity search.
+- [x] Multi-format document ingestion: TXT, Markdown, PDF, DOCX, CSV, and XLSX.
+- [x] Indexing pipeline.
+- [x] Retrieval pipeline and retrieval result models.
+- [x] Retrieval evaluation metrics and result models.
+- [x] Generation provider abstraction.
+- [x] Ollama generation provider.
+- [x] Context-grounded prompt construction.
+- [x] RAG generation using existing retrieval results.
+- [x] RAG experiment integration with the generic experiment architecture.
+- [x] YAML-driven RAG experiment configuration.
+- [x] Structured indexing, retrieval, evaluation, and generation results.
+- [x] RAG tests covering the pipeline and its components.
 
-The initial sample dataset uses fictional Asteria Space Research documents and evaluation queries. The local Ollama smoke test generated consistent 768-dimensional embeddings using `nomic-embed-text`.
+The initial sample dataset uses fictional Asteria Space Research documents and evaluation queries. A local Ollama embedding smoke test generated consistent 768-dimensional embeddings using `nomic-embed-text`.
 
-The following components are planned and have not yet been implemented:
+The RAG test suite has passed 417 tests.
 
-- Vector storage and Qdrant integration.
-- Multi-format document ingestion.
-- Reusable indexing and retrieval pipelines.
-- Native RAG generation.
-- RAG-specific evaluation metrics and result schemas.
-- Integration with the generic experiment framework.
+**Current limitations and future work:**
+
+- Answer-quality evaluation, including faithfulness and answer relevance.
+- LLM-as-a-judge evaluation for RAG answers.
+- Hybrid retrieval and metadata filtering.
+- Reranking strategies.
+- Streaming generation.
+- Additional embedding, vector-store, and generation providers.
+- Shared persistent indexes across experiment runs.
 - LangChain and LangGraph implementations.
+- Larger and more diverse RAG evaluation datasets.
 
 ## Implemented Features
 
@@ -343,6 +361,19 @@ The initial evaluation implementation focuses on Python code-generation tasks wh
 - Bounded execution output capture.
 
 The execution infrastructure separates model inference from generated-code execution. This allows the evaluator to use a machine with an available inference runtime while delegating code execution to a separate machine with Docker.
+
+### RAG Evaluation Infrastructure
+
+- Canonical document and chunk models.
+- Multi-format document ingestion.
+- Configurable chunking.
+- Ollama embedding provider.
+- Qdrant vector storage.
+- Reusable indexing and retrieval components.
+- Retrieval evaluation.
+- Ollama-based context-grounded generation.
+- Generic experiment framework integration.
+- Structured RAG result persistence.
 
 ### JSON Persistence
 
@@ -558,8 +589,6 @@ These findings illustrate why model selection should consider multiple dimension
 
 The comparison also validated the deterministic evidence safeguard.
 
-Examples:
-
 | Model | Task | Tests passed | Functional criterion score |
 |---|---|---:|---:|
 | Qwen2.5-Coder 1.5B | log-analyzer | 0/5 | 1/5 |
@@ -640,6 +669,50 @@ local-llm-evaluator/
 │   ├── run_evaluation.py
 │   └── run_model_comparison.py
 ├── monitoring/
+├── rag/
+│   ├── chunking/
+│   │   ├── fixed_size.py
+│   │   └── models.py
+│   ├── documents/
+│   │   ├── loader.py
+│   │   └── models.py
+│   ├── embeddings/
+│   │   ├── base.py
+│   │   ├── models.py
+│   │   └── ollama.py
+│   ├── evaluation/
+│   │   ├── evaluator.py
+│   │   ├── metrics.py
+│   │   └── models.py
+│   ├── experiments/
+│   │   ├── experiment.py
+│   │   └── models.py
+│   ├── generation/
+│   │   ├── base.py
+│   │   ├── generator.py
+│   │   ├── models.py
+│   │   └── ollama.py
+│   ├── indexing/
+│   │   ├── indexer.py
+│   │   └── models.py
+│   ├── ingestion/
+│   │   ├── base.py
+│   │   ├── document_types/
+│   │   │   ├── csv.py
+│   │   │   ├── docx.py
+│   │   │   ├── excel.py
+│   │   │   ├── markdown.py
+│   │   │   ├── pdf.py
+│   │   │   └── text.py
+│   │   └── models.py
+│   ├── retrieval/
+│   │   ├── models.py
+│   │   └── retriever.py
+│   ├── vector_stores/
+│   │   ├── base.py
+│   │   ├── models.py
+│   │   └── qdrant.py
+│   └── config.py
 ├── runtimes/
 │   ├── base.py
 │   └── ollama.py
@@ -657,6 +730,7 @@ local-llm-evaluator/
 │   ├── execution/
 │   ├── experiments/
 │   ├── monitoring/
+│   ├── rag/
 │   └── runtimes/
 ├── results/
 │   ├── local/
@@ -715,6 +789,12 @@ ollama pull qwen2.5-coder:7b
 ollama pull qwen2.5:3b
 ```
 
+For the initial RAG embedding configuration, pull the embedding model:
+
+```bash
+ollama pull nomic-embed-text
+```
+
 ### Run a Benchmark Experiment
 
 Ensure Ollama is running, then execute an example YAML experiment suite:
@@ -754,6 +834,19 @@ python -m experiments.run_model_comparison examples/comparison/python-coding-gau
 ```
 
 The comparison runner loads the selected dataset, evaluates each configured model sequentially, and saves a timestamped JSON result under `results/local/`.
+
+### Run a RAG Experiment
+
+RAG experiments are configured through the RAG experiment configuration and executed through the generic experiment architecture.
+
+The RAG pipeline uses:
+
+- Ollama for embeddings and generation.
+- Qdrant for vector storage.
+- Configurable document ingestion and chunking.
+- Retrieval evaluation and structured experiment results.
+
+Use a RAG experiment configuration from the repository's examples and ensure the configured Ollama embedding and generation models are available locally.
 
 ### Configure the Remote Execution Worker
 
@@ -805,6 +898,12 @@ Run the complete test suite:
 python -m pytest -v
 ```
 
+To run the RAG test suite independently:
+
+```bash
+python -m pytest tests/rag/ -v
+```
+
 ## Roadmap
 
 ### Phase 1 — Benchmarking Foundation
@@ -849,9 +948,9 @@ Hardware monitoring and profiling are considered complete for the current featur
 - [ ] Additional task-specific quality metrics.
 - [ ] Judge calibration and reliability improvements.
 
-### Phase 4 — RAG Workload (Work in Progress)
+### Phase 4 — Retrieval-Augmented Generation
 
-**Foundation and embeddings**
+**Core pipeline**
 
 - [x] RAG configuration models.
 - [x] Document, query, dataset, and chunk models.
@@ -860,59 +959,35 @@ Hardware monitoring and profiling are considered complete for the current featur
 - [x] Embedding provider abstraction.
 - [x] Ollama embedding provider and batch embedding support.
 - [x] Local embedding smoke test using `nomic-embed-text`.
+- [x] Framework-independent vector store interface.
+- [x] Qdrant vector storage and local persistence.
+- [x] Similarity search and collection management.
+- [x] Multi-format document ingestion.
+- [x] Reusable indexing pipeline.
+- [x] Retrieval pipeline and source metadata preservation.
+- [x] Retrieval evaluation metrics.
+- [x] Native Python RAG generation.
+- [x] Ollama generation provider.
+- [x] Integration with the generic experiment architecture.
+- [x] YAML-driven RAG experiment configuration.
+- [x] Structured RAG result persistence.
 
-**Vector storage**
+**Future RAG improvements**
 
-- [ ] Define a framework-independent vector store interface.
-- [ ] Implement Qdrant vector storage.
-- [ ] Support adding embedded document chunks.
-- [ ] Support similarity search and collection management.
-- [ ] Preserve chunk IDs, document IDs, content, and source metadata.
+- [ ] Reuse persistent indexes across experiment runs.
+- [ ] Advanced metadata filtering.
+- [ ] Hybrid search.
+- [ ] Reranking strategies.
+- [ ] Answer-quality evaluation, including relevance and faithfulness.
+- [ ] Local LLM-as-a-judge evaluation for RAG answers.
+- [ ] Streaming generation.
+- [ ] Additional embedding and generation providers.
+- [ ] Additional vector store implementations.
+- [ ] LangChain RAG implementation.
+- [ ] LangGraph RAG implementation.
+- [ ] Larger and more diverse RAG evaluation datasets.
 
-**Document ingestion**
-
-- [ ] Introduce a common document ingestion interface.
-- [ ] Support plain-text files.
-- [ ] Support Markdown documents with heading and section metadata.
-- [ ] Support PDF text extraction with page metadata.
-- [ ] Support DOCX paragraph, heading, and table extraction.
-- [ ] Support CSV row-aware extraction.
-- [ ] Support Excel worksheet- and row-aware extraction.
-- [ ] Consider OCR for scanned and image-heavy documents in a later iteration.
-
-**Indexing and retrieval**
-
-- [ ] Connect ingestion, chunking, embeddings, and vector storage into a reusable indexing pipeline.
-- [ ] Separate index creation from query execution.
-- [ ] Support query embedding and vector similarity search.
-- [ ] Support configurable top-k retrieval.
-- [ ] Preserve retrieval scores and source metadata.
-- [ ] Capture indexing and retrieval metrics.
-- [ ] Consider metadata filtering and hybrid search in later iterations.
-
-**Generation and evaluation**
-
-- [ ] Implement a native Python RAG pipeline.
-- [ ] Construct prompts using retrieved document context.
-- [ ] Execute generation through the existing inference runtime abstraction.
-- [ ] Implement retrieval metrics such as Recall@k and reciprocal rank.
-- [ ] Evaluate answer correctness, relevance, context relevance, and faithfulness.
-- [ ] Support deterministic evaluation where possible.
-- [ ] Consider local LLM-as-a-judge evaluation for subjective criteria.
-- [ ] Preserve retrieved chunks, generated answers, and evaluation details.
-
-**Experiment and framework integration**
-
-- [ ] Integrate RAG with the generic experiment architecture.
-- [ ] Support YAML-driven RAG experiment suites.
-- [ ] Keep generation models under test separate from the embedding model configuration.
-- [ ] Record embedding, vector store, retrieval, and framework configuration.
-- [ ] Reuse existing experiment persistence and resource monitoring.
-- [ ] Add a LangChain RAG implementation.
-- [ ] Add a LangGraph RAG implementation.
-- [ ] Compare implementation overhead, retrieval quality, answer quality, latency, and resource consumption.
-
-The initial RAG implementation will prioritize a complete native pipeline before introducing additional frameworks or advanced retrieval strategies.
+The initial RAG implementation prioritizes a complete native pipeline before introducing additional frameworks or advanced retrieval strategies.
 
 ### Future Work
 
