@@ -109,3 +109,36 @@ class TestRAGQuery:
                 question="Example question?",
                 relevant_document_ids=["doc-001", "doc-001"],
             )
+
+    def test_creates_query_with_reference_answer(self):
+        query = RAGQuery(
+            query_id="query-001",
+            question="How frequently are measurements collected?",
+            reference_answer="Every five minutes.",
+        )
+
+        assert query.reference_answer == "Every five minutes."
+
+    def test_reference_answer_defaults_to_none(self):
+        query = RAGQuery(
+            query_id="query-001",
+            question="Example question?",
+        )
+
+        assert query.reference_answer is None
+
+    def test_rejects_empty_reference_answer(self):
+        with pytest.raises(ValueError, match="reference_answer"):
+            RAGQuery(
+                query_id="query-001",
+                question="Example question?",
+                reference_answer=" ",
+            )
+
+    def test_rejects_non_string_reference_answer(self):
+        with pytest.raises(ValueError, match="reference_answer"):
+            RAGQuery(
+                query_id="query-001",
+                question="Example question?",
+                reference_answer=123,
+            )

@@ -216,3 +216,23 @@ class TestLoadQueries:
 
         with pytest.raises(ValueError, match="unknown document IDs"):
             load_rag_dataset(documents_path, queries_path)
+
+    def test_loads_query_with_reference_answer(self, tmp_path):
+        dataset_path = tmp_path / "queries.jsonl"
+
+        record = {
+            "query_id": "query-001",
+            "question": "How frequently are measurements collected?",
+            "relevant_document_ids": ["doc-001"],
+            "reference_answer": "Every five minutes.",
+        }
+
+        dataset_path.write_text(
+            json.dumps(record),
+            encoding="utf-8",
+        )
+
+        queries = load_queries(dataset_path)
+
+        assert len(queries) == 1
+        assert queries[0].reference_answer == "Every five minutes."

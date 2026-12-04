@@ -30,10 +30,17 @@ class RAGQuery:
     query_id: str
     question: str
     relevant_document_ids: list[str] = field(default_factory=list)
+    reference_answer: str | None = None
 
     def __post_init__(self) -> None:
         _validate_nonempty_string(self.query_id, "query_id")
         _validate_nonempty_string(self.question, "question")
+
+        if self.reference_answer is not None:
+            _validate_nonempty_string(
+                self.reference_answer,
+                "reference_answer",
+            )
 
         if not isinstance(self.relevant_document_ids, list):
             raise ValueError("relevant_document_ids must be a list.")
