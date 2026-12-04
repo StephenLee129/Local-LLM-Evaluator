@@ -323,11 +323,95 @@ Judge scores are averages over successfully judged tasks; judge errors can reduc
 
 ## Roadmap
 
-Potential areas of future development include:
+The roadmap focuses on expanding evaluation coverage, improving the depth of model and workload analysis, and moving toward application-driven model selection. Items below represent planned or exploratory work, not committed release milestones.
 
-- Additional inference runtime integrations.
-- More benchmark workloads and versioned evaluation datasets.
-- Semantic RAG answer evaluation, including faithfulness and relevance.
-- Expanded RAG retrieval and generation comparisons.
-- More comprehensive resource attribution and concurrency testing.
-- Improved experiment reporting and cross-run comparisons.
+### 1. Evaluation Coverage and Methodology
+
+- [ ] Expand coding evaluation datasets with more tasks, broader coverage, and multiple difficulty tiers.
+- [ ] Add additional workload categories beyond code generation:
+  - Code understanding and reasoning.
+  - Structured data extraction and transformation.
+  - General instruction following.
+  - Summarization and question answering.
+- [ ] Develop task-specific evaluation metrics rather than relying on a single generic quality score.
+- [ ] Improve evaluation dataset versioning, reproducibility, and comparison across dataset versions.
+- [ ] Investigate integration with standardized evaluation frameworks such as LM Evaluation Harness.
+- [ ] Expand model comparisons across different quantizations, inference configurations, and hardware environments.
+
+### 2. Inference Runtime Integrations
+
+- [ ] **Investigate and integrate [Strata](https://github.com/Niko1221/Strata)** as the next inference runtime. Evaluate its setup, model compatibility, NVIDIA GPU support, performance metrics, and integration requirements.
+- [ ] Add additional local inference runtimes:
+  - llama.cpp
+  - LM Studio
+  - Hugging Face Transformers
+  - vLLM
+- [ ] Compare runtime performance for the same model and workload.
+- [ ] Evaluate quantization, GPU offloading, context length, and batching configurations.
+- [ ] Improve runtime-specific metric collection and normalize measurements across providers.
+- [ ] Investigate model-serving and inference configurations suitable for constrained hardware.
+
+### 3. Retrieval-Augmented Generation
+
+The initial native Python RAG pipeline supports document ingestion, embedding generation, Qdrant storage, retrieval, local generation, and basic retrieval and lexical answer evaluation.
+
+Future work includes:
+
+- [ ] Implement semantic faithfulness evaluation.
+- [ ] Implement answer relevance and context relevance evaluation.
+- [ ] Investigate LLM-as-a-judge evaluation for RAG answer quality.
+- [ ] Add metadata filtering and hybrid retrieval strategies.
+- [ ] Expand retrieval experiments across chunk sizes, overlap, embedding models, and retrieval depths.
+- [ ] Measure generation latency, token usage, and resource consumption alongside retrieval quality.
+- [ ] Support reusable document indexing independently of individual query experiments.
+- [ ] Compare native implementations with frameworks such as LangChain and LangGraph.
+- [ ] Evaluate the tradeoffs between retrieval quality, answer quality, latency, and resource consumption.
+
+### 4. Agent and Application Workloads
+
+- [ ] Explore evaluation of multi-step agent workflows.
+- [ ] Investigate tool-use and function-calling evaluation.
+- [ ] Evaluate task completion, tool selection, and execution reliability.
+- [ ] Develop repeatable workloads for comparing agent frameworks and orchestration strategies.
+- [ ] Explore application-specific evaluation scenarios that combine retrieval, generation, and tool execution.
+
+### 5. Safety and Robustness
+
+- [ ] Develop safety and robustness evaluation datasets.
+- [ ] Evaluate model behavior under ambiguous, adversarial, and malformed inputs.
+- [ ] Measure output consistency across repeated executions.
+- [ ] Investigate prompt injection and instruction-conflict handling.
+- [ ] Evaluate reliability when models interact with tools or external execution environments.
+
+### 6. Fine-Tuning and Model Optimization
+
+- [ ] Explore evaluation workflows for fine-tuned models.
+- [ ] Compare base models against fine-tuned variants on consistent datasets.
+- [ ] Investigate the effects of quantization and other model optimization techniques on quality and performance.
+- [ ] Measure the tradeoffs between model size, inference speed, memory requirements, and task quality.
+
+### 7. Hardware Profiling and Resource Analysis
+
+- [ ] Expand hardware-capacity profiling to help determine which models and configurations can run within available resources.
+- [ ] Improve GPU and system resource attribution during inference.
+- [ ] Investigate concurrent inference workloads and multi-model execution.
+- [ ] Evaluate memory requirements across model sizes, quantizations, and context lengths.
+- [ ] Develop repeatable hardware profiles for comparing results across machines.
+- [ ] Explore workload-based estimates of hardware requirements.
+
+### 8. Reporting and Model Recommendations
+
+- [ ] Build a read-only dashboard for browsing and comparing experiment results.
+- [ ] Support cross-run comparisons across models, runtimes, configurations, and hardware.
+- [ ] Improve visualizations for quality, latency, throughput, resource usage, and reliability.
+- [ ] Develop application-driven recommendations based on workload requirements and hardware constraints.
+- [ ] Make tradeoffs explicit rather than reducing model selection to a single aggregate score.
+- [ ] Support recommendations that explain why a particular model and configuration are suitable for a given workload.
+
+### Long-Term Direction
+
+The long-term goal is to develop an application-driven evaluation platform that helps answer:
+
+> Given a particular workload, hardware environment, and set of application requirements, which model and inference configuration provide the best tradeoff?
+
+The platform should make it possible to compare not only model quality, but also inference performance, resource requirements, reliability, and operational constraints. The objective is to provide reproducible evidence for model selection rather than another generic leaderboard.
