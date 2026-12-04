@@ -2,6 +2,7 @@ import math
 from dataclasses import dataclass
 
 from rag.evaluation.models import RAGEvaluationResult
+from rag.evaluation.answer_models import RAGAnswerEvaluationResult
 from rag.generation.models import RAGGenerationResult
 from rag.indexing.models import RAGIndexingResult
 from rag.retrieval.models import RAGRetrievalResult
@@ -16,6 +17,7 @@ class RAGExperimentResult:
     evaluation_result: RAGEvaluationResult
     duration_seconds: float
     generation_results: dict[str, RAGGenerationResult] | None = None
+    answer_evaluation_result: RAGAnswerEvaluationResult | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.indexing_result, RAGIndexingResult):
@@ -62,6 +64,32 @@ class RAGExperimentResult:
                         "Every generation result must be a "
                         "RAGGenerationResult."
                     )
+
+        if self.answer_evaluation_result is not None:
+            if self.generation_results is None:
+                raise ValueError(
+                    "Answer evaluation requires generation results."
+                )
+
+            if not isinstance(
+                self.answer_evaluation_result,
+                RAGAnswerEvaluationResult,
+            ):
+                raise TypeError(
+                    "answer_evaluation_result must be a "
+                    "RAGAnswerEvaluationResult or None."
+                )
+
+            answer_evaluation_query_ids = {
+                result.query_id
+                for result in self.answer_evaluation_result.query_results
+            }
+
+            if set(self.generation_results) != answer_evaluation_query_ids:
+                raise ValueError(
+                    "Generation result query IDs must match answer "
+                    "evaluation query IDs."
+                )
 
         if not isinstance(
             self.evaluation_result,

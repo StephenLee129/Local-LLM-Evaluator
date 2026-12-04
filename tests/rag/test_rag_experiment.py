@@ -14,6 +14,10 @@ from rag.config import (
     RAGVectorStoreConfig,
 )
 from rag.documents.models import RAGDataset, RAGDocument, RAGQuery
+from rag.evaluation.answer_models import (
+    RAGAnswerEvaluationResult,
+    RAGQueryAnswerEvaluationResult,
+)
 from rag.evaluation.models import (
     RAGEvaluationResult,
     RAGQueryEvaluationResult,
@@ -79,6 +83,21 @@ def make_dataset() -> RAGDataset:
         ],
     )
 
+def make_dataset_with_reference_answers() -> RAGDataset:
+    dataset = make_dataset()
+
+    return RAGDataset(
+        documents=dataset.documents,
+        queries=[
+            RAGQuery(
+                query_id=query.query_id,
+                question=query.question,
+                relevant_document_ids=query.relevant_document_ids,
+                reference_answer=f"Reference answer for {query.query_id}",
+            )
+            for query in dataset.queries
+        ],
+    )
 
 def make_indexing_result() -> RAGIndexingResult:
     return RAGIndexingResult(
@@ -144,6 +163,19 @@ def make_evaluation_result() -> RAGEvaluationResult:
         duration_seconds=0.001,
     )
 
+def make_answer_evaluation_result() -> RAGAnswerEvaluationResult:
+    return RAGAnswerEvaluationResult(
+        query_results=[
+            RAGQueryAnswerEvaluationResult(
+                query_id=query_id,
+                token_precision=1.0,
+                token_recall=1.0,
+                token_f1=1.0,
+            )
+            for query_id in ("query-1", "query-2")
+        ],
+        duration_seconds=0.001,
+    )
 
 def configure_pipeline_mocks(
     dataset: RAGDataset,
@@ -480,3 +512,197 @@ def test_rag_experiment_rejects_invalid_config_type():
         match="config must be a RAGExperimentConfig",
     ):
         RAGExperiment(config={})
+
+def test_rag_experiment_result_accepts_answer_evaluation():
+    dataset = make_dataset()
+
+    retrieval_results = {
+        query.query_id: make_retrieval_result(query.question)
+        for query in dataset.queries
+    }
+
+    generation_results = {
+        query.query_id: make_generation_result(
+            query.question,
+            retrieval_results[query.query_id],
+        )
+        for query in dataset.queries
+    }
+
+    answer_evaluation_result = make_answer_evaluation_result()
+
+    from rag.experiments.models import RAGExperimentResult
+
+    result = RAGExperimentResult(
+        indexing_result=make_indexing_result(),
+        retrieval_results=retrieval_results,
+        evaluation_result=make_evaluation_result(),
+        duration_seconds=1.0,
+        generation_results=generation_results,
+        answer_evaluation_result=answer_evaluation_result,
+    )
+
+    assert result.answer_evaluation_result is answer_evaluation_result
+
+
+def test_rag_experiment_result_rejects_answer_evaluation_without_generation():
+    dataset = make_dataset()
+
+    retrieval_results = {
+        query.query_id: make_retrieval_result(query.question)
+        for query in dataset.queries
+    }
+
+    from rag.experiments.models import RAGExperimentResult
+
+    with pytest.raises(
+        ValueError,
+        match="Answer evaluation requires generation results",
+    ):
+        RAGExperimentResult(
+            indexing_result=make_indexing_result(),
+            retrieval_results=retrieval_results,
+            evaluation_result=make_evaluation_result(),
+            duration_seconds=1.0,
+            answer_evaluation_result=make_answer_evaluation_result(),
+        )
+
+
+def test_rag_experiment_result_rejects_mismatched_answer_evaluation_ids():
+    dataset = make_dataset()
+
+    retrieval_results = {
+        query.query_id: make_retrieval_result(query.question)
+        for query in dataset.queries
+    }
+
+    generation_results = {
+        query.query_id: make_generation_result(
+            query.question,
+            retrieval_results[query.query_id],
+        )
+        for query in dataset.queries
+    }
+
+    mismatched_result = RAGAnswerEvaluationResult(
+        query_results=[
+            RAGQueryAnswerEvaluationResult(
+                query_id="different-query",
+                token_precision=1.0,
+                token_recall=1.0,
+                token_f1=1.0,
+            )
+        ],
+        duration_seconds=0.001,
+    )
+
+    from rag.experiments.models import RAGExperimentResult
+
+    with pytest.raises(
+        ValueError,
+        match="Generation result query IDs must match answer evaluation",
+    ):
+        RAGExperimentResult(
+            indexing_result=make_indexing_result(),
+            retrieval_results=retrieval_results,
+            evaluation_result=make_evaluation_result(),
+            duration_seconds=1.0,
+            generation_results=generation_results,
+            answer_evaluation_result=mismatched_result,
+        )
+
+def test_rag_experiment_runs_answer_evaluation_when_all_queries_have_references():
+    config = make_config()
+    dataset = make_dataset_with_reference_answers()
+    indexing_result = make_indexing_result()
+
+    retrieval_results = {
+        query.query_id: make_retrieval_result(query.question)
+        for query in dataset.queries
+    }
+
+    evaluation_result = make_evaluation_result()
+    answer_evaluation_result = make_answer_evaluation_result()
+    vector_store = FakeVectorStore()
+
+    patches, _ = configure_pipeline_mocks(
+        dataset,
+        indexing_result,
+        retrieval_results,
+        evaluation_result,
+    )
+
+    try:
+        with patch.object(
+            experiment_module,
+            "RAGAnswerEvaluator",
+        ) as answer_evaluator_class:
+            answer_evaluator_class.return_value.evaluate.return_value = (
+                answer_evaluation_result
+            )
+
+            experiment = RAGExperiment(
+                config=config,
+                embedding_provider_factory=object,
+                vector_store_factory=lambda _: vector_store,
+                generation_provider_factory=object,
+            )
+
+            result = experiment.run()
+
+        answer_evaluator_class.return_value.evaluate.assert_called_once_with(
+            dataset=dataset,
+            generation_results=result.generation_results,
+        )
+
+        assert (
+            result.answer_evaluation_result
+            is answer_evaluation_result
+        )
+        assert vector_store.closed is True
+
+    finally:
+        stop_patches(patches)
+
+
+def test_rag_experiment_skips_answer_evaluation_without_reference_answers():
+    config = make_config()
+    dataset = make_dataset()
+    indexing_result = make_indexing_result()
+
+    retrieval_results = {
+        query.query_id: make_retrieval_result(query.question)
+        for query in dataset.queries
+    }
+
+    evaluation_result = make_evaluation_result()
+    vector_store = FakeVectorStore()
+
+    patches, _ = configure_pipeline_mocks(
+        dataset,
+        indexing_result,
+        retrieval_results,
+        evaluation_result,
+    )
+
+    try:
+        with patch.object(
+            experiment_module,
+            "RAGAnswerEvaluator",
+        ) as answer_evaluator_class:
+            experiment = RAGExperiment(
+                config=config,
+                embedding_provider_factory=object,
+                vector_store_factory=lambda _: vector_store,
+                generation_provider_factory=object,
+            )
+
+            result = experiment.run()
+
+        answer_evaluator_class.assert_not_called()
+        assert result.answer_evaluation_result is None
+        assert result.generation_results is not None
+        assert vector_store.closed is True
+
+    finally:
+        stop_patches(patches)
