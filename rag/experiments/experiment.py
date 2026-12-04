@@ -11,7 +11,7 @@ from rag.config import (
 )
 from rag.documents.loader import load_rag_dataset
 from rag.embeddings import EmbeddingProvider, OllamaEmbeddingProvider
-from rag.evaluation import RAGEvaluator
+from rag.evaluation import RAGAnswerEvaluator, RAGEvaluator
 from rag.experiments.models import RAGExperimentResult
 from rag.generation import (
     GenerationProvider,
@@ -134,12 +134,24 @@ class RAGExperiment(Experiment[RAGExperimentResult]):
                 retrieval_results=retrieval_results,
             )
 
+            answer_evaluation_result = None
+
+            if dataset.queries and all(
+                query.reference_answer is not None
+                for query in dataset.queries
+            ):
+                answer_evaluation_result = RAGAnswerEvaluator().evaluate(
+                    dataset=dataset,
+                    generation_results=generation_results,
+                )
+
             return RAGExperimentResult(
                 indexing_result=indexing_result,
                 retrieval_results=retrieval_results,
                 evaluation_result=evaluation_result,
                 duration_seconds=perf_counter() - start_time,
                 generation_results=generation_results,
+                answer_evaluation_result=answer_evaluation_result,
             )
 
         finally:
