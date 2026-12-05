@@ -19,6 +19,7 @@ Thumbs.db
 
 # Benchmark output
 results/local/
+benchmark_results/
 
 # Local RAG / vector store data
 /data/
