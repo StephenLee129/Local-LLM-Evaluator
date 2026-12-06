@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from evaluation.comparison import (
     ModelComparisonResult,
     ModelEvaluationResult,
@@ -11,20 +13,25 @@ from evaluation.models import (
 )
 from evaluation.persistence import (
     comparison_result_to_dict,
+    evaluation_result_from_dict,
     evaluation_result_to_dict,
     generate_comparison_filename,
     generate_evaluation_filename,
+    load_evaluation_result,
     save_comparison_result,
     save_evaluation_result,
     serialize_comparison_result,
     serialize_evaluation_result,
+    update_evaluation_result,
 )
 from evaluation.results import (
     CriterionScore,
     EvaluationResult,
     JudgeResult,
     TaskEvaluationResult,
+    TestCaseResult,
 )
+from execution.models import ExecutionResult
 from runtimes.base import GenerationResult
 
 
@@ -243,6 +250,7 @@ def test_serialize_comparison_result_preserves_judge_results():
     assert config["judge"]["temperature"] == 0.0
     assert config["judge"]["max_tokens"] == 1000
 
+
 def create_standalone_evaluation_result():
     return EvaluationResult(
         dataset_name="Hybrid Python Evaluation",
@@ -331,3 +339,124 @@ def test_save_evaluation_result(tmp_path):
     assert data["dataset_version"] == "1.2.0"
     assert len(data["task_results"]) == 1
     assert data["task_results"][0]["evaluation_strategy"] == "hybrid"
+
+
+def test_evaluation_result_from_dict_round_trip():
+    original = create_standalone_evaluation_result()
+
+    task = original.task_results[0]
+    task.generated_code = "def chunk_list(items, size): return []"
+    task.execution_result = ExecutionResult(
+        stdout='{"results": []}',
+        stderr="",
+        exit_code=0,
+        duration_seconds=0.25,
+        timed_out=False,
+    )
+    task.test_case_results = [
+        TestCaseResult(
+            input=[[1, 2, 3], 2],
+            expected_output=[[1, 2], [3]],
+            actual_output=[[1, 2], [3]],
+            passed=True,
+        )
+    ]
+    task.judge_result = JudgeResult(
+        judge_model="qwen2.5:3b",
+        criterion_scores=[
+            CriterionScore(
+                criterion="Correctness",
+                score=4,
+                explanation="The implementation handles the test case.",
+            )
+        ],
+        overall_score=4.0,
+    )
+
+    data = evaluation_result_to_dict(original)
+    restored = evaluation_result_from_dict(data)
+
+    assert evaluation_result_to_dict(restored) == data
+
+    restored_task = restored.task_results[0]
+
+    assert restored_task.generation_result is not None
+    assert restored_task.execution_result is not None
+    assert restored_task.execution_result.exit_code == 0
+    assert restored_task.test_case_results[0].passed is True
+    assert restored_task.judge_result is not None
+    assert restored_task.judge_result.overall_score == 4.0
+
+
+def test_load_evaluation_result_round_trip(tmp_path):
+    original = create_standalone_evaluation_result()
+
+    file_path = save_evaluation_result(
+        original,
+        output_directory=tmp_path,
+    )
+
+    restored = load_evaluation_result(file_path)
+
+    assert evaluation_result_to_dict(restored) == (
+        evaluation_result_to_dict(original)
+    )
+
+
+def test_update_evaluation_result(tmp_path):
+    original = create_standalone_evaluation_result()
+
+    file_path = save_evaluation_result(
+        original,
+        output_directory=tmp_path,
+    )
+
+    original_task = original.task_results[0]
+
+    original_task.execution_result = ExecutionResult(
+        stdout='{"results": []}',
+        stderr="",
+        exit_code=0,
+        duration_seconds=0.25,
+        timed_out=False,
+    )
+
+    original_task.judge_result = JudgeResult(
+        judge_model="qwen2.5:3b",
+        criterion_scores=[
+            CriterionScore(
+                criterion="Correctness",
+                score=4,
+                explanation="The implementation is correct.",
+            )
+        ],
+        overall_score=4.0,
+    )
+
+    updated_path = update_evaluation_result(
+        original,
+        file_path,
+    )
+
+    assert updated_path == file_path
+
+    restored = load_evaluation_result(file_path)
+    restored_task = restored.task_results[0]
+
+    assert restored_task.judge_result is not None
+    assert restored_task.judge_result.overall_score == 4.0
+    assert restored_task.generated_response == (
+        original_task.generated_response
+    )
+    assert restored_task.execution_result is not None
+    assert restored_task.execution_result.exit_code == 0
+
+
+def test_update_evaluation_result_requires_existing_file(tmp_path):
+    result = create_standalone_evaluation_result()
+    file_path = tmp_path / "missing-evaluation.json"
+
+    with pytest.raises(FileNotFoundError):
+        update_evaluation_result(result, file_path)
+
+    assert not file_path.exists()
