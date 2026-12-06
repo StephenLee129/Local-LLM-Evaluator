@@ -1,0 +1,52 @@
+dataset: python-coding-gauntlet
+
+candidates:
+  - model: qwen2.5-coder:1.5b
+    runtime:
+      runtime: ollama
+
+  - model: qwen2.5-coder:3b
+    runtime:
+      runtime: ollama
+
+  - model: qwen2.5-coder:7b
+    runtime:
+      runtime: ollama
+
+  - model: deepseek-coder:1.3b
+    runtime:
+      runtime: ollama
+
+  - model: deepseek-coder:6.7b
+    runtime:
+      runtime: ollama
+
+  - model: starcoder2:3b
+    runtime:
+      runtime: ollama
+
+  - model: starcoder2:7b
+    runtime:
+      runtime: ollama
+
+  - model: codegemma:2b
+    runtime:
+      runtime: ollama
+
+  - model: yi-coder:1.5b
+    runtime:
+      runtime: ollama
+
+judge:
+  model: unsloth/Inkling-2-Mini-GGUF
+  runtime:
+    runtime: openai_compatible
+    settings:
+      base_url: http://127.0.0.1:8888/v1
+      api_key_env: UNSLOTH_API_KEY
+  temperature: 0.0
+  max_tokens: 700
+
+tasks: all
+execution_backend: remote
+output_directory: results/staged-comparison
