@@ -18,12 +18,8 @@ from evaluation.results import (
     TestCaseResult,
 )
 from execution.base import ExecutionBackend
-from execution.models import ExecutionRequest, ExecutionResult
-from runtimes.base import (
-    GenerationRequest,
-    GenerationResult,
-    InferenceRuntime,
-)
+from execution.models import ExecutionResult
+from runtimes.base import InferenceRuntime
 
 DETERMINISTIC_PARTIAL_FAILURE_SCORE_CAP = 3
 DETERMINISTIC_COMPLETE_FAILURE_SCORE_CAP = 1
@@ -42,7 +38,6 @@ class EvaluationRunner:
     ):
         self.runtime = runtime
         self.generator = GenerationService(runtime)
-        self.execution_backend = execution_backend
         self.executor = EvaluationExecutor(execution_backend)
         self.temperature = temperature
         self.max_tokens = max_tokens
@@ -64,6 +59,31 @@ class EvaluationRunner:
             )
             if judge_config is not None
             else None
+        )
+
+    def _build_evaluation_result(
+        self,
+        dataset: EvaluationDataset,
+        model: str,
+        task_results: list[TaskEvaluationResult],
+        total_duration_seconds: float,
+    ) -> EvaluationResult:
+        """Build the aggregate result shared by evaluation workflows."""
+
+        return EvaluationResult(
+            dataset_name=dataset.metadata.name,
+            dataset_version=dataset.metadata.version,
+            task_results=task_results,
+            total_duration_seconds=total_duration_seconds,
+            config=EvaluationConfig(
+                generation=GenerationConfig(
+                    model=model,
+                    runtime=self.runtime.runtime_name,
+                    temperature=self.temperature,
+                    max_tokens=self.max_tokens,
+                ),
+                judge=self.judge.config if self.judge is not None else None,
+            ),
         )
 
     def _apply_deterministic_score_constraints(
@@ -165,20 +185,11 @@ class EvaluationRunner:
 
         total_duration = time.perf_counter() - start_time
 
-        return EvaluationResult(
-            dataset_name=dataset.metadata.name,
-            dataset_version=dataset.metadata.version,
+        return self._build_evaluation_result(
+            dataset=dataset,
+            model=model,
             task_results=task_results,
             total_duration_seconds=total_duration,
-            config=EvaluationConfig(
-                generation=GenerationConfig(
-                    model=model,
-                    runtime=self.runtime.runtime_name,
-                    temperature=self.temperature,
-                    max_tokens=self.max_tokens,
-                ),
-                judge=self.judge.config if self.judge is not None else None,
-            ),
         )
 
     def generate_and_execute(
@@ -191,133 +202,100 @@ class EvaluationRunner:
         start_time = time.perf_counter()
 
         task_results = [
-            self._generate_and_execute_task(task, model)
+            self._generate_task_evidence(task, model)
             for task in dataset.tasks
         ]
 
         total_duration = time.perf_counter() - start_time
 
-        return EvaluationResult(
-            dataset_name=dataset.metadata.name,
-            dataset_version=dataset.metadata.version,
+        return self._build_evaluation_result(
+            dataset=dataset,
+            model=model,
             task_results=task_results,
             total_duration_seconds=total_duration,
-            config=EvaluationConfig(
-                generation=GenerationConfig(
-                    model=model,
-                    runtime=self.runtime.runtime_name,
-                    temperature=self.temperature,
-                    max_tokens=self.max_tokens,
-                ),
-                judge=(
-                    self.judge.config
-                    if self.judge is not None
-                    else None
-                ),
-            ),
         )
+
+    def judge_results(
+        self,
+        result: EvaluationResult,
+        dataset: EvaluationDataset,
+    ) -> EvaluationResult:
+        """Judge eligible tasks in an existing evaluation result."""
+
+        if self.judge is None:
+            raise ValueError(
+                "A judge configuration and runtime must be provided "
+                "to judge existing results."
+            )
+
+        tasks_by_id = {
+            task.task_id: task
+            for task in dataset.tasks
+        }
+
+        # Validate task IDs before modifying any results.
+        unknown_task_ids = [
+            task_result.task_id
+            for task_result in result.task_results
+            if task_result.task_id not in tasks_by_id
+        ]
+
+        if unknown_task_ids:
+            raise ValueError(
+                "Evaluation results contain task IDs not found in the "
+                f"dataset: {unknown_task_ids}"
+            )
+
+        start_time = time.perf_counter()
+
+        try:
+            for task_result in result.task_results:
+                task = tasks_by_id[task_result.task_id]
+
+                if task.evaluation_strategy not in {"hybrid", "llm_judge"}:
+                    continue
+
+                if task_result.generation_error is not None:
+                    continue
+
+                if task_result.generation_result is None:
+                    continue
+
+                if not task_result.generated_response.strip():
+                    continue
+
+                if task_result.judge_result is not None:
+                    continue
+
+                self._judge_task_result(task, task_result)
+
+        finally:
+            result.total_duration_seconds += (
+                time.perf_counter() - start_time
+            )
+
+        return result
 
     def _evaluate_task(
         self,
         task: EvaluationTask,
         model: str,
     ) -> TaskEvaluationResult:
-        """Generate and evaluate one task."""
+        """Generate evidence and judge the task when its strategy requires it."""
 
-        try:
-            generation_result = self.generator.generate(
-                task=task,
-                model=model,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
-            )
+        task_result = self._generate_task_evidence(task, model)
 
-        except Exception as exc:
-            error = f"{type(exc).__name__}: {exc}"
+        if task_result.generation_error is None:
+            self._judge_task_result(task, task_result)
 
-            return TaskEvaluationResult(
-                task_id=task.task_id,
-                generated_code="",
-                generated_response="",
-                execution_result=None,
-                test_case_results=self._failed_test_cases(task, error),
-                generation_error=error,
-                evaluation_strategy=task.evaluation_strategy,
-            )
+        return task_result
 
-        generated_response = generation_result.output
-
-        if not generated_response.strip():
-            error = "Model returned an empty generated response."
-
-            if task.evaluation_strategy == "llm_judge":
-                return TaskEvaluationResult(
-                    task_id=task.task_id,
-                    generated_response=generated_response,
-                    generation_result=generation_result,
-                    generation_error=error,
-                    evaluation_strategy=task.evaluation_strategy,
-                )
-
-            return TaskEvaluationResult(
-                task_id=task.task_id,
-                generated_code="",
-                generated_response=(
-                    generated_response
-                    if task.evaluation_strategy == "hybrid"
-                    else ""
-                ),
-                execution_result=None,
-                test_case_results=self._failed_test_cases(task, error),
-                generation_result=generation_result,
-                generation_error=(
-                    error if task.evaluation_strategy == "hybrid" else None
-                ),
-                execution_error=(
-                    error if task.evaluation_strategy == "deterministic" else None
-                ),
-                evaluation_strategy=task.evaluation_strategy,
-            )
-
-        if task.evaluation_strategy == "llm_judge":
-            return self._evaluate_judge_task(
-                task=task,
-                generated_response=generated_response,
-                generation_result=generation_result,
-            )
-
-        if task.evaluation_strategy == "hybrid":
-            return self._evaluate_hybrid_task(
-                task=task,
-                generated_response=generated_response,
-                generation_result=generation_result,
-            )
-
-        generated_code = self._clean_generated_code(generated_response)
-
-        execution_result, test_case_results, execution_error = (
-            self._execute_generated_code(
-                task=task,
-                generated_code=generated_code,
-            )
-        )
-
-        return TaskEvaluationResult(
-            task_id=task.task_id,
-            generated_code=generated_code,
-            execution_result=execution_result,
-            test_case_results=test_case_results,
-            generation_result=generation_result,
-            execution_error=execution_error,
-            evaluation_strategy=task.evaluation_strategy,
-        )
-
-    def _generate_and_execute_task(
+    def _generate_task_evidence(
         self,
         task: EvaluationTask,
         model: str,
     ) -> TaskEvaluationResult:
-        """Generate a response and collect evidence without LLM judging."""
+        """Generate a response and collect available deterministic evidence."""
 
         try:
             generation_result = self.generator.generate(
@@ -414,88 +392,43 @@ class EvaluationRunner:
             evaluation_strategy=task.evaluation_strategy,
         )
 
-    def _evaluate_hybrid_task(
+    def _judge_task_result(
         self,
         task: EvaluationTask,
-        generated_response: str,
-        generation_result: GenerationResult,
-    ) -> TaskEvaluationResult:
-        """Run deterministic tests and LLM judging independently."""
+        task_result: TaskEvaluationResult,
+    ) -> None:
+        """Add judge results to an existing task result when applicable."""
 
-        try:
-            generated_code = self._extract_python_code(
-                generated_response=generated_response,
-                entry_point=task.entry_point,
-            )
+        if task.evaluation_strategy not in {"hybrid", "llm_judge"}:
+            return
 
-            (
-                execution_result,
-                test_case_results,
-                execution_error,
-            ) = self._execute_generated_code(
-                task=task,
-                generated_code=generated_code,
-            )
+        if task_result.judge_result is not None:
+            return
 
-        except ValueError as exc:
-            generated_code = ""
-            execution_result = None
-            execution_error = str(exc)
-            test_case_results = self._failed_test_cases(
-                task,
-                execution_error,
-            )
+        if not task_result.generated_response.strip():
+            return
 
         judge_result, judge_error = self._run_judge(
             task=task,
-            generated_response=generated_response,
-            execution_result=execution_result,
-            test_case_results=test_case_results,
-            execution_error=execution_error,
+            generated_response=task_result.generated_response,
+            execution_result=task_result.execution_result,
+            test_case_results=task_result.test_case_results,
+            execution_error=task_result.execution_error,
         )
 
-        if judge_result is not None:
+        if (
+            judge_result is not None
+            and task.evaluation_strategy == "hybrid"
+        ):
             judge_result = self._apply_deterministic_score_constraints(
                 task=task,
                 judge_result=judge_result,
-                test_case_results=test_case_results,
-                execution_error=execution_error,
+                test_case_results=task_result.test_case_results,
+                execution_error=task_result.execution_error,
             )
 
-        return TaskEvaluationResult(
-            task_id=task.task_id,
-            generated_code=generated_code,
-            generated_response=generated_response,
-            execution_result=execution_result,
-            test_case_results=test_case_results,
-            generation_result=generation_result,
-            execution_error=execution_error,
-            judge_result=judge_result,
-            judge_error=judge_error,
-            evaluation_strategy=task.evaluation_strategy,
-        )
-
-    def _evaluate_judge_task(
-        self,
-        task: EvaluationTask,
-        generated_response: str,
-        generation_result: GenerationResult,
-    ) -> TaskEvaluationResult:
-        """Evaluate a generated response using the configured LLM judge."""
-
-        judge_result, judge_error = self._run_judge(
-            task=task,
-            generated_response=generated_response,
-        )
-
-        return TaskEvaluationResult(
-            task_id=task.task_id,
-            generated_response=generated_response,
-            generation_result=generation_result,
-            judge_result=judge_result,
-            judge_error=judge_error,
-            evaluation_strategy=task.evaluation_strategy,
-        )
+        task_result.judge_result = judge_result
+        task_result.judge_error = judge_error
 
     @staticmethod
     def _build_prompt(task: EvaluationTask) -> str:
@@ -510,7 +443,7 @@ class EvaluationRunner:
         execution_result: ExecutionResult | None = None,
         test_case_results: list[TestCaseResult] | None = None,
         execution_error: str | None = None,
-    ):
+    ) -> tuple[JudgeResult | None, str | None]:
         """Run the configured judge and return its result or error."""
 
         if self.judge is None:
@@ -554,13 +487,6 @@ class EvaluationRunner:
             generated_response,
             entry_point,
         )
-
-    @staticmethod
-    def _parse_test_results(
-        stdout: str,
-        task: EvaluationTask,
-    ) -> list[TestCaseResult]:
-        return EvaluationExecutor.parse_test_results(stdout, task)
 
     @staticmethod
     def _failed_test_cases(

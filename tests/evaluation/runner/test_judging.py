@@ -1,18 +1,12 @@
-import json
-from unittest.mock import MagicMock
-
 import pytest
 
 from evaluation.models import (
     DatasetMetadata,
     EvaluationDataset,
     EvaluationTask,
-    JudgeConfig,
-    RubricCriterion,
 )
 from evaluation.runner import EvaluationRunner
-from execution.models import ExecutionResult
-from runtimes.base import GenerationResult, InferenceRuntime
+from runtimes.base import GenerationResult
 
 
 
