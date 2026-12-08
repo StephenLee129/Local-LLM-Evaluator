@@ -1,9 +1,11 @@
 import json
 import os
+import sys
 import time
 
 import requests
 
+from collections.abc import Mapping
 from runtimes.base import (
     GenerationRequest,
     GenerationResult,
@@ -22,9 +24,29 @@ class OpenAICompatibleRuntime(InferenceRuntime):
         base_url: str = DEFAULT_BASE_URL,
         api_key: str | None = None,
         api_key_env: str | None = None,
+        extra_payload: Mapping[str, object] | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
+        self.extra_payload = dict(extra_payload or {})
+
+        protected_fields = {
+            "model",
+            "messages",
+            "temperature",
+            "stream",
+            "stream_options",
+        }
+
+        conflicting_fields = protected_fields.intersection(
+            self.extra_payload
+        )
+
+        if conflicting_fields:
+            raise ValueError(
+                "extra_payload cannot override protected fields: "
+                + ", ".join(sorted(conflicting_fields))
+            )
 
         if api_key and api_key_env:
             raise ValueError(
@@ -67,6 +89,8 @@ class OpenAICompatibleRuntime(InferenceRuntime):
             },
         }
 
+        payload.update(self.extra_payload)
+
         if request.max_tokens is not None:
             payload["max_tokens"] = request.max_tokens
 
@@ -90,7 +114,29 @@ class OpenAICompatibleRuntime(InferenceRuntime):
         start_time = time.perf_counter()
         stream_completed = False
 
+        debug_stream = (
+            os.getenv("LLM_EVALUATOR_DEBUG_STREAM", "").lower()
+            in {"1", "true", "yes"}
+        )
+
+        finish_reason = None
+        reasoning_char_count = 0
+        reasoning_tokens = None
+
         try:
+            if debug_stream:
+                print(
+                    "[REQUEST DEBUG] "
+                    + json.dumps({
+                        "model": payload.get("model"),
+                        "enable_thinking": payload.get("enable_thinking"),
+                        "max_tokens": payload.get("max_tokens"),
+                        "response_format": payload.get("response_format"),
+                    }),
+                    file=sys.stderr,
+                    flush=True,
+                )
+
             with requests.post(
                 url,
                 json=payload,
@@ -143,15 +189,36 @@ class OpenAICompatibleRuntime(InferenceRuntime):
                             "completion_tokens"
                         )
 
+                        completion_details = usage.get(
+                            "completion_tokens_details",
+                            {},
+                        )
+
+                        if isinstance(completion_details, dict):
+                            reasoning_tokens = completion_details.get(
+                                "reasoning_tokens"
+                            )
+
                     choices = chunk.get("choices", [])
 
                     if not choices:
                         continue
 
-                    delta = choices[0].get("delta", {})
+                    choice = choices[0]
+
+                    if choice.get("finish_reason") is not None:
+                        finish_reason = choice["finish_reason"]
+
+                    delta = choice.get("delta", {})
+
+                    reasoning_text = delta.get("reasoning_content")
+
+                    if isinstance(reasoning_text, str):
+                        reasoning_char_count += len(reasoning_text)
+
                     generated_text = delta.get("content")
 
-                    if generated_text:
+                    if isinstance(generated_text, str) and generated_text:
                         if first_token_time is None:
                             first_token_time = time.perf_counter()
 
@@ -179,9 +246,17 @@ class OpenAICompatibleRuntime(InferenceRuntime):
             ) from exc
 
         except requests.HTTPError as exc:
+            response = exc.response
+
+            response_body = (
+                response.text
+                if response is not None
+                else "No response body available."
+            )
+
             raise InferenceRuntimeError(
                 category="http",
-                message=str(exc),
+                message=f"{exc}. Response body: {response_body}",
                 original_type=type(exc).__name__,
             ) from exc
 
@@ -201,8 +276,34 @@ class OpenAICompatibleRuntime(InferenceRuntime):
 
         end_time = time.perf_counter()
 
+        output = "".join(output_parts)
+
+        if debug_stream:
+            diagnostic = {
+                "event": "openai_compatible_stream",
+                "model": request.model,
+                "max_tokens": payload.get("max_tokens"),
+                "response_format": payload.get("response_format"),
+                "finish_reason": finish_reason,
+                "stream_completed": stream_completed,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": generated_tokens,
+                "reasoning_tokens": reasoning_tokens,
+                "reasoning_char_count": reasoning_char_count,
+                "content_char_count": len(output),
+                "content_preview": output[:300],
+                "duration_seconds": round(end_time - start_time, 2),
+            }
+
+            print(
+                "[STREAM DEBUG] "
+                + json.dumps(diagnostic, ensure_ascii=False),
+                file=sys.stderr,
+                flush=True,
+            )
+
         return GenerationResult(
-            output="".join(output_parts),
+            output=output,
             total_duration_seconds=end_time - start_time,
             time_to_first_token_seconds=(
                 first_token_time - start_time
