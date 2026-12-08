@@ -1,0 +1,22 @@
+dataset: python-coding-gauntlet
+
+candidates:
+  - model: qwen2.5-coder:7b
+    runtime:
+      runtime: ollama
+
+judge:
+  model: unsloth/Inkling-2-Mini-GGUF
+  runtime:
+    runtime: openai_compatible
+    settings:
+      base_url: http://127.0.0.1:8888/v1
+      api_key_env: UNSLOTH_API_KEY
+      extra_payload:
+        enable_thinking: false
+  temperature: 0.0
+  max_tokens: 2500
+
+tasks: all
+execution_backend: remote
+output_directory: results/staged-comparison-inkling-smoke
