@@ -22,7 +22,7 @@ class StagedComparisonRunStore:
     """Manage staged comparison run metadata and candidate result files."""
 
     METADATA_FILENAME = "run_metadata.json"
-    METADATA_VERSION = 1
+    METADATA_VERSION = 2
 
     def __init__(self, run_directory: str | Path):
         self.run_directory = Path(run_directory)
@@ -49,6 +49,8 @@ class StagedComparisonRunStore:
         dataset_version: str,
         candidates: list[CandidateConfig],
         judge: StagedJudgeConfig,
+        task_ids: list[str],
+        execution_backend: str,
     ) -> "StagedComparisonRunStore":
         """Create a new run directory and initialize its metadata."""
 
@@ -71,6 +73,28 @@ class StagedComparisonRunStore:
 
         if not isinstance(judge, StagedJudgeConfig):
             raise TypeError("judge must be a StagedJudgeConfig.")
+
+        if not isinstance(task_ids, list) or not task_ids:
+            raise ValueError("task_ids must be a nonempty list.")
+
+        if not all(
+            isinstance(task_id, str) and task_id.strip()
+            for task_id in task_ids
+        ):
+            raise ValueError(
+                "Every task ID must be a nonempty string."
+            )
+
+        if len(task_ids) != len(set(task_ids)):
+            raise ValueError("task_ids must not contain duplicates.")
+
+        if (
+            not isinstance(execution_backend, str)
+            or not execution_backend.strip()
+        ):
+            raise ValueError(
+                "execution_backend must be a nonempty string."
+            )
 
         output_path = Path(output_directory)
         output_path.mkdir(parents=True, exist_ok=True)
@@ -99,6 +123,8 @@ class StagedComparisonRunStore:
                 "name": dataset_name,
                 "version": dataset_version,
             },
+            "task_ids": list(task_ids),
+            "execution_backend": execution_backend,
             "judge": cls._serialize_judge_config(judge),
             "judging_status": "pending",
             "candidates": [
@@ -205,6 +231,31 @@ class StagedComparisonRunStore:
         if not isinstance(metadata.get("candidates"), list):
             raise ValueError("Run metadata candidates must be a JSON array.")
 
+        task_ids = metadata.get("task_ids")
+
+        if (
+            not isinstance(task_ids, list)
+            or not task_ids
+            or not all(
+                isinstance(task_id, str) and task_id.strip()
+                for task_id in task_ids
+            )
+            or len(task_ids) != len(set(task_ids))
+        ):
+            raise ValueError(
+                "Run metadata must contain a valid, nonempty task_ids list."
+            )
+
+        execution_backend = metadata.get("execution_backend")
+
+        if (
+            not isinstance(execution_backend, str)
+            or not execution_backend.strip()
+        ):
+            raise ValueError(
+                "Run metadata must contain a valid execution_backend."
+            )
+
         return metadata
 
     def _save_metadata(self) -> None:
@@ -223,6 +274,18 @@ class StagedComparisonRunStore:
         """Return copies of the candidate metadata."""
 
         return deepcopy(self._metadata["candidates"])
+
+    @property
+    def task_ids(self) -> list[str]:
+        """Return the task IDs selected for this run."""
+
+        return list(self._metadata["task_ids"])
+
+    @property
+    def execution_backend(self) -> str:
+        """Return the execution backend used for this run."""
+
+        return self._metadata["execution_backend"]
 
     def get_candidate(self, index: int) -> dict:
         """Return metadata for a candidate using its one-based index."""
@@ -288,11 +351,25 @@ class StagedComparisonRunStore:
         index: int,
         result: EvaluationResult,
     ) -> Path:
-        """Update a previously saved candidate result."""
+        """Atomically update a previously saved candidate result."""
 
         result_path = self.get_candidate_result_path(index)
 
-        return update_evaluation_result(result, result_path)
+        if not result_path.is_file():
+            raise FileNotFoundError(
+                f"Candidate result does not exist: {result_path}"
+            )
+
+        temporary_path = result_path.with_suffix(".tmp")
+
+        temporary_path.write_text(
+            serialize_evaluation_result(result),
+            encoding="utf-8",
+        )
+
+        temporary_path.replace(result_path)
+
+        return result_path
 
     def mark_generation_completed(self, index: int) -> None:
         candidate = self._get_candidate_reference(index)
@@ -329,12 +406,18 @@ class StagedComparisonRunStore:
         candidate["judging_status"] = "completed"
         candidate["judging_error"] = None
 
-        if all(
-            item["generation_status"] == "completed"
-            and item["judging_status"] == "completed"
+        all_candidates_finished = all(
+            item["generation_status"] == "failed"
+            or (
+                item["generation_status"] == "completed"
+                and item["judging_status"] == "completed"
+            )
             for item in self._metadata["candidates"]
-        ):
-            self._metadata["judging_status"] = "completed"
+        )
+
+        self._metadata["judging_status"] = (
+            "completed" if all_candidates_finished else "in_progress"
+        )
 
         self._save_metadata()
 

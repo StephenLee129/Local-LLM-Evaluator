@@ -43,29 +43,51 @@ def judge():
 
 
 @pytest.fixture
-def run_store(tmp_path, candidates, judge):
+def task_ids():
+    return ["task-001", "task-002", "task-003"]
+
+
+@pytest.fixture
+def execution_backend():
+    return "remote"
+
+
+@pytest.fixture
+def run_store(
+    tmp_path,
+    candidates,
+    judge,
+    task_ids,
+    execution_backend,
+):
     return StagedComparisonRunStore.create(
         output_directory=tmp_path,
         dataset_name="python-coding-gauntlet",
         dataset_version="1.0.0",
         candidates=candidates,
         judge=judge,
+        task_ids=task_ids,
+        execution_backend=execution_backend,
     )
 
 
-def test_create_initializes_run_directory_and_metadata(
-    run_store,
-):
+def test_create_initializes_run_directory_and_metadata(run_store):
     metadata = run_store.metadata
 
     assert run_store.run_directory.is_dir()
     assert run_store.metadata_path.is_file()
 
-    assert metadata["metadata_version"] == 1
+    assert metadata["metadata_version"] == 2
     assert metadata["dataset"] == {
         "name": "python-coding-gauntlet",
         "version": "1.0.0",
     }
+    assert metadata["task_ids"] == [
+        "task-001",
+        "task-002",
+        "task-003",
+    ]
+    assert metadata["execution_backend"] == "remote"
     assert metadata["judging_status"] == "pending"
     assert len(metadata["candidates"]) == 2
 
@@ -94,10 +116,31 @@ def test_create_records_judge_configuration(run_store):
     )
 
 
+def test_create_records_task_ids_and_execution_backend(
+    run_store,
+    task_ids,
+):
+    assert run_store.task_ids == task_ids
+    assert run_store.execution_backend == "remote"
+
+
+def test_task_ids_property_returns_copy(run_store):
+    task_ids = run_store.task_ids
+    task_ids.append("task-004")
+
+    assert run_store.task_ids == [
+        "task-001",
+        "task-002",
+        "task-003",
+    ]
+
+
 def test_create_uses_unique_run_directory(
     tmp_path,
     candidates,
     judge,
+    task_ids,
+    execution_backend,
 ):
     first = StagedComparisonRunStore.create(
         tmp_path,
@@ -105,6 +148,8 @@ def test_create_uses_unique_run_directory(
         "1.0.0",
         candidates,
         judge,
+        task_ids,
+        execution_backend,
     )
 
     second = StagedComparisonRunStore.create(
@@ -113,6 +158,8 @@ def test_create_uses_unique_run_directory(
         "1.0.0",
         candidates,
         judge,
+        task_ids,
+        execution_backend,
     )
 
     assert first.run_directory != second.run_directory
@@ -120,11 +167,74 @@ def test_create_uses_unique_run_directory(
     assert second.run_directory.is_dir()
 
 
+def test_create_rejects_empty_task_ids(
+    tmp_path,
+    candidates,
+    judge,
+):
+    with pytest.raises(ValueError, match="task_ids"):
+        StagedComparisonRunStore.create(
+            tmp_path,
+            "dataset",
+            "1.0.0",
+            candidates,
+            judge,
+            [],
+            "remote",
+        )
+
+
+@pytest.mark.parametrize(
+    "task_ids",
+    [
+        [""],
+        ["task-001", ""],
+        ["task-001", "task-001"],
+        [1],
+    ],
+)
+def test_create_rejects_invalid_task_ids(
+    tmp_path,
+    candidates,
+    judge,
+    task_ids,
+):
+    with pytest.raises(ValueError, match="task_ids|task ID"):
+        StagedComparisonRunStore.create(
+            tmp_path,
+            "dataset",
+            "1.0.0",
+            candidates,
+            judge,
+            task_ids,
+            "remote",
+        )
+
+
+def test_create_rejects_empty_execution_backend(
+    tmp_path,
+    candidates,
+    judge,
+):
+    with pytest.raises(ValueError, match="execution_backend"):
+        StagedComparisonRunStore.create(
+            tmp_path,
+            "dataset",
+            "1.0.0",
+            candidates,
+            judge,
+            ["task-001"],
+            "",
+        )
+
+
 def test_open_existing_run_restores_metadata(run_store):
     restored = StagedComparisonRunStore(run_store.run_directory)
 
     assert restored.metadata == run_store.metadata
     assert restored.candidates == run_store.candidates
+    assert restored.task_ids == run_store.task_ids
+    assert restored.execution_backend == run_store.execution_backend
 
 
 def test_open_existing_rejects_missing_directory(tmp_path):
@@ -167,6 +277,33 @@ def test_open_existing_rejects_unsupported_metadata_version(tmp_path):
 
     with pytest.raises(ValueError, match="metadata version"):
         StagedComparisonRunStore(run_directory)
+
+
+@pytest.mark.parametrize(
+    "metadata_update",
+    [
+        {"task_ids": None},
+        {"task_ids": []},
+        {"task_ids": [""]},
+        {"task_ids": ["task-001", "task-001"]},
+        {"execution_backend": None},
+        {"execution_backend": ""},
+    ],
+)
+def test_open_existing_rejects_invalid_run_configuration(
+    run_store,
+    metadata_update,
+):
+    metadata = run_store.metadata
+    metadata.update(metadata_update)
+
+    run_store.metadata_path.write_text(
+        json.dumps(metadata),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError):
+        StagedComparisonRunStore(run_store.run_directory)
 
 
 def test_candidate_result_path_is_predictable(run_store):
@@ -231,6 +368,27 @@ def test_mark_task_judged_does_not_duplicate_task_id(run_store):
     assert run_store.get_candidate(1)["judged_task_ids"] == [
         "task-001"
     ]
+
+
+def test_mark_judging_completed_ignores_candidates_with_failed_generation(
+    run_store,
+):
+    run_store.mark_generation_failed(1, "Generation failed.")
+    run_store.mark_generation_completed(2)
+    run_store.mark_judging_completed(2)
+
+    assert run_store.metadata["judging_status"] == "completed"
+
+
+def test_mark_judging_completed_waits_for_other_candidates(
+    run_store,
+):
+    run_store.mark_generation_completed(1)
+    run_store.mark_judging_completed(1)
+
+    run_store.mark_generation_completed(2)
+
+    assert run_store.metadata["judging_status"] == "in_progress"
 
 
 def test_mark_judging_completed_updates_candidate(run_store):
